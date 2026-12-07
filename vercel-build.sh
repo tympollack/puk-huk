@@ -31,9 +31,8 @@ flutter build web --release
 
 echo "Build complete!"
 
-echo "Emitting standardized /api/health and /version.json telemetry..."
+echo "Emitting standardized /api/health telemetry..."
 npx --yes --package=@digitalcanopy/health sunshade-health-emit \
   --app-id puk-huk \
   --display-name "Puk Huk" \
-  --out build/web/api/health.json \
-  --out build/web/version.json
+  --out build/web/api/health.json
