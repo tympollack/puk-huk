@@ -242,6 +242,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     _presenceSub?.cancel();
     _turnTimer?.cancel();
     _botPuck = null;
+    _game.onDispose();
     super.dispose();
   }
 

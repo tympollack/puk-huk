@@ -16,6 +16,14 @@ void saveSsoLoginState(String state) {
   } catch (_) {}
 }
 
+String? peekSsoLoginState() {
+  try {
+    return web.window.sessionStorage.getItem(_ssoStateStorageKey);
+  } catch (_) {
+    return null;
+  }
+}
+
 String? consumeSsoLoginState() {
   try {
     final value = web.window.sessionStorage.getItem(_ssoStateStorageKey);

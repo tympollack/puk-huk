@@ -72,6 +72,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final guestAuthAsync = ref.watch(guestAuthEnabledProvider);
+    final isGuestPlayEnabled = guestAuthAsync.value == true;
+
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
@@ -122,53 +125,55 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                           ),
                   ),
                 ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Divider(
-                        color: PukHukTheme.textSecondary.withValues(alpha: 0.3),
+                if (isGuestPlayEnabled) ...[
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Divider(
+                          color: PukHukTheme.textSecondary.withValues(alpha: 0.3),
+                        ),
                       ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Text(
-                        'OR',
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text(
+                          'OR',
+                          style: GoogleFonts.orbitron(
+                            fontSize: 10,
+                            color: PukHukTheme.textSecondary,
+                            letterSpacing: 1.5,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: Divider(
+                          color: PukHukTheme.textSecondary.withValues(alpha: 0.3),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: OutlinedButton.icon(
+                      onPressed: _isLoading ? null : _playAsGuest,
+                      icon: const Icon(Icons.play_arrow_outlined, size: 18),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: PukHukTheme.textPrimary,
+                        side: const BorderSide(color: PukHukTheme.hudBorder),
+                      ),
+                      label: Text(
+                        'PLAY AS GUEST',
                         style: GoogleFonts.orbitron(
-                          fontSize: 10,
-                          color: PukHukTheme.textSecondary,
-                          letterSpacing: 1.5,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 1.2,
                         ),
                       ),
                     ),
-                    Expanded(
-                      child: Divider(
-                        color: PukHukTheme.textSecondary.withValues(alpha: 0.3),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 20),
-                SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: OutlinedButton.icon(
-                    onPressed: _isLoading ? null : _playAsGuest,
-                    icon: const Icon(Icons.play_arrow_outlined, size: 18),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: PukHukTheme.textPrimary,
-                      side: const BorderSide(color: PukHukTheme.hudBorder),
-                    ),
-                    label: Text(
-                      'PLAY AS GUEST',
-                      style: GoogleFonts.orbitron(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 1.2,
-                      ),
-                    ),
                   ),
-                ),
+                ],
                 if (_error != null) ...[
                   const SizedBox(height: 16),
                   Text(

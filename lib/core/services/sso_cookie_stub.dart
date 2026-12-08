@@ -6,6 +6,8 @@ String readDocumentReferrer() => '';
 
 void saveSsoLoginState(String state) {}
 
+String? peekSsoLoginState() => null;
+
 String? consumeSsoLoginState() => null;
 
 void redirectToUrl(String url) {}
