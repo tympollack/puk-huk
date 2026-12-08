@@ -4,6 +4,7 @@ import 'package:flame/events.dart';
 import 'package:flame_forge2d/flame_forge2d.dart';
 import 'package:flutter/material.dart';
 
+import '../../../services/asset_registry_service.dart';
 import 'puck_component.dart';
 import 'board_boundary_component.dart';
 import 'aim_indicator_component.dart';
@@ -37,13 +38,16 @@ class PukHukGame extends Forge2DGame with PanDetector {
   final void Function(double speed, double distance)? onThrowComplete;
   final void Function(double velocity, double angle, double spin, bool isAiming)? onTelemetryUpdate;
   final VoidCallback? onPuckLaunched;
+  final AssetRegistryService _assetRegistry;
 
   PukHukGame({
     this.onPuckSettled,
     this.onThrowComplete,
     this.onTelemetryUpdate,
     this.onPuckLaunched,
-  }) : super(gravity: Vector2.zero()); // top-down view — no gravity
+    AssetRegistryService? assetRegistry,
+  })  : _assetRegistry = assetRegistry ?? AssetRegistryService.instance,
+        super(gravity: Vector2.zero()); // top-down view — no gravity
 
   PuckComponent? _activePuck;
   PuckComponent? get activePuck => _activePuck;
@@ -57,6 +61,10 @@ class PukHukGame extends Forge2DGame with PanDetector {
   bool isPaused = false;
   PukHukParticleEmitter? _particleEmitter;
   PukHukParticleEmitter? get particleEmitter => _particleEmitter;
+  BoardBoundaryComponent? _boardBoundary;
+  BoardBoundaryComponent? get boardBoundary => _boardBoundary;
+  bool _isDisposed = false;
+  bool get isDisposed => _isDisposed;
 
   @override
   Color backgroundColor() => Colors.transparent;
@@ -69,10 +77,13 @@ class PukHukGame extends Forge2DGame with PanDetector {
     camera.viewfinder.position = Vector2(boardWidth / 2, boardLength / 2 - 0.1);
     camera.viewfinder.anchor = Anchor.center;
 
-    world.add(BoardBoundaryComponent(
+    final board = BoardBoundaryComponent(
       length: boardLength,
       width: boardWidth,
-    ));
+      assetRegistry: _assetRegistry,
+    );
+    _boardBoundary = board;
+    world.add(board);
 
     _particleEmitter = PukHukParticleEmitter();
     world.add(_particleEmitter!);
@@ -86,7 +97,7 @@ class PukHukGame extends Forge2DGame with PanDetector {
     required Color color,
     required String puckId,
   }) {
-    if (_activePuck != null) return null;
+    if (_isDisposed || _activePuck != null) return null;
 
     final puck = PuckComponent(
       puckId: puckId,
@@ -97,10 +108,61 @@ class PukHukGame extends Forge2DGame with PanDetector {
       restitution: puckRestitution,
       linearDampingValue: linearDamping,
       position: Vector2(boardWidth / 2, boardLength - 0.25), // launch zone at bottom
+      assetRegistry: _assetRegistry,
     );
     world.add(puck);
     _activePuck = puck;
     return puck;
+  }
+
+  void _disposeComponentTree() {
+    if (_isDisposed) return;
+    _isDisposed = true;
+
+    _boardBoundary?.disposeAssetResources();
+    _activePuck?.disposeAssetResources();
+    _inFlightPuck?.disposeAssetResources();
+
+    final worldChildren = world.children.toList();
+    for (final child in worldChildren) {
+      if (child is BoardBoundaryComponent) {
+        child.disposeAssetResources();
+      } else if (child is PuckComponent) {
+        child.disposeAssetResources();
+      }
+    }
+    if (worldChildren.isNotEmpty) {
+      world.removeAll(worldChildren);
+      processLifecycleEvents();
+    }
+
+    final rootChildren = children.toList();
+    if (rootChildren.isNotEmpty) {
+      removeAll(rootChildren);
+      processLifecycleEvents();
+    }
+
+    _boardBoundary = null;
+    _activePuck = null;
+    _inFlightPuck = null;
+    _aimIndicator = null;
+    _particleEmitter?.clear();
+    _particleEmitter = null;
+    _dragStart = null;
+    _aimStart = null;
+    _isAiming = false;
+  }
+
+  @override
+  void onRemove() {
+    _disposeComponentTree();
+    super.onRemove();
+  }
+
+  @override
+  void onDispose() {
+    _disposeComponentTree();
+    super.onDispose();
   }
 
   // ─────────────────────────────────────────────────────────────────────────

@@ -1,6 +1,10 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flame_forge2d/flame_forge2d.dart';
 import 'package:flutter/material.dart';
+
+import '../../../services/asset_registry_service.dart';
+import 'puk_huk_game.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // BoardBoundaryComponent — static physics walls for rails plus visual
@@ -9,9 +13,14 @@ import 'package:flutter/material.dart';
 class BoardBoundaryComponent extends BodyComponent {
   final double length;
   final double width;
+  final AssetRegistryService _assetRegistry;
 
-  BoardBoundaryComponent({required this.length, required this.width})
-      : super(renderBody: false);
+  BoardBoundaryComponent({
+    required this.length,
+    required this.width,
+    AssetRegistryService? assetRegistry,
+  })  : _assetRegistry = assetRegistry ?? AssetRegistryService.instance,
+        super(renderBody: false);
 
   // Scoring zone boundaries for standard Table Shuffleboard (from far end)
   // Zone 3 (3pts) closest to far edge, Zone 1 (1pt) closest to centre.
@@ -19,15 +28,100 @@ class BoardBoundaryComponent extends BodyComponent {
   static const double hangerStartFraction = 0.98; // overhang bonus zone (4pts)
 
   ui.Image? _surfaceTexture;
+  String? _resolvedLaneTextureUrl;
+  bool _disposed = false;
+  bool _isActive = false;
+  bool _isListenerAttached = false;
+  int _loadEpoch = 0;
+
+  String? get resolvedLaneTextureUrl => _resolvedLaneTextureUrl;
+
+  @visibleForTesting
+  bool get isSwapListenerAttached => _isListenerAttached;
+
+  @visibleForTesting
+  ui.Image? get surfaceTexture => _surfaceTexture;
+
+  Future<void> _hydrateAndLoadLaneTexture() async {
+    final epoch = ++_loadEpoch;
+    if (_disposed || !_isActive) return;
+    await _assetRegistry.hydrateCatalog();
+    if (_disposed || !_isActive || !isMounted || epoch != _loadEpoch) return;
+    await _loadLaneTexture(expectedEpoch: epoch);
+  }
+
+  Future<void> _loadLaneTexture({int? expectedEpoch}) async {
+    final epoch = expectedEpoch ?? ++_loadEpoch;
+    if (_disposed || !_isActive) return;
+
+    final laneUrl = _assetRegistry.resolvePukHukLaneUrl();
+    _resolvedLaneTextureUrl = laneUrl;
+
+    final cdnTexture = await _assetRegistry.loadCdnImage(laneUrl);
+    if (_disposed || !_isActive || !isMounted || epoch != _loadEpoch) return;
+
+    if (cdnTexture != null) {
+      _surfaceTexture = cdnTexture;
+      return;
+    }
+    if (_surfaceTexture == null) {
+      try {
+        final localTexture = await game.images.load('board_surface.jpg');
+        if (_disposed || !_isActive || !isMounted || epoch != _loadEpoch) return;
+        _surfaceTexture = localTexture;
+      } catch (_) {
+        // Graceful fallback to procedural Kenney wood grain lane
+      }
+    }
+  }
+
+  void _handleSwapRevision() {
+    if (_disposed || !isMounted) return;
+    unawaited(_loadLaneTexture());
+  }
+
+  void _attachSwapListener() {
+    if (_disposed || _isListenerAttached) return;
+    _assetRegistry.swapRevision.addListener(_handleSwapRevision);
+    _isListenerAttached = true;
+  }
+
+  /// Unsubscribes asset listeners and invalidates any in-flight async loads.
+  void disposeAssetResources() {
+    _disposed = true;
+    _isActive = false;
+    _loadEpoch++;
+    if (_isListenerAttached) {
+      _assetRegistry.swapRevision.removeListener(_handleSwapRevision);
+      _isListenerAttached = false;
+    }
+  }
 
   @override
   Future<void> onLoad() async {
     await super.onLoad();
-    try {
-      _surfaceTexture = await game.images.load('board_surface.jpg');
-    } catch (_) {
-      // Graceful fallback to procedural Kenney wood grain lane
+    // Mount immediately with procedural fallback artwork; catalog hydration and
+    // CDN image fetches run asynchronously after mount so they never block
+    // component readiness or consume turn clock time.
+  }
+
+  @override
+  void onMount() {
+    super.onMount();
+    final parentGame = findGame();
+    if (_disposed || (parentGame is PukHukGame && parentGame.isDisposed)) {
+      _disposed = true;
+      return;
     }
+    _isActive = true;
+    _attachSwapListener();
+    unawaited(_hydrateAndLoadLaneTexture());
+  }
+
+  @override
+  void onRemove() {
+    disposeAssetResources();
+    super.onRemove();
   }
 
   @override
@@ -85,6 +179,7 @@ class BoardBoundaryComponent extends BodyComponent {
           Color(0xFF221A16),
           Color(0xFF120E0C),
         ],
+        const [0.0, 0.5, 1.0],
       );
     canvas.drawRect(
       Rect.fromLTWH(-gutter, -gutter, width + (2 * gutter), length + gutter),
