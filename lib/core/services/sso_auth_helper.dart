@@ -19,6 +19,28 @@ class ExtractedSsoTokens {
   });
 }
 
+/// Pre-initialization SSO decision produced by inspecting the startup URI
+/// before `Supabase.initialize` can process URL/deep-link auth callbacks.
+class StartupAuthDecision {
+  final Uri initialUri;
+  final bool hasAuthCallback;
+  final bool isAuthorizedCallback;
+  final bool rejectedUnsolicitedCallback;
+  final bool allowDetectSessionInUri;
+  final String? expectedState;
+  final String? referrer;
+
+  const StartupAuthDecision({
+    required this.initialUri,
+    required this.hasAuthCallback,
+    required this.isAuthorizedCallback,
+    required this.rejectedUnsolicitedCallback,
+    required this.allowDetectSessionInUri,
+    this.expectedState,
+    this.referrer,
+  });
+}
+
 /// Pure helpers for SunShade Hub SSO routing, cookie parsing, and token hydration.
 abstract final class SsoAuthHelper {
   static String? projectRefFromUrl(String? url) {
@@ -96,28 +118,143 @@ abstract final class SsoAuthHelper {
       if (nextState != null && nextState.isNotEmpty) return nextState;
     }
 
-    if (uri.hasFragment && uri.fragment.isNotEmpty) {
-      final fragment = uri.fragment;
-      final queryPart = fragment.contains('?')
-          ? fragment.split('?').last
-          : (fragment.startsWith('/') ? '' : fragment);
-      if (queryPart.contains('=')) {
-        try {
-          final fragmentParams = Uri.splitQueryString(queryPart);
-          final fragState = fragmentParams['sso_state'];
-          if (fragState != null && fragState.isNotEmpty) return fragState;
+    final fragmentParams = _extractFragmentParams(uri);
+    final fragState = fragmentParams['sso_state'];
+    if (fragState != null && fragState.isNotEmpty) return fragState;
 
-          final fragNext = fragmentParams['next'];
-          if (fragNext != null && fragNext.isNotEmpty) {
-            final parsedNext = Uri.tryParse(fragNext);
-            final nextState = parsedNext?.queryParameters['sso_state'];
-            if (nextState != null && nextState.isNotEmpty) return nextState;
-          }
-        } catch (_) {}
-      }
+    final fragNext = fragmentParams['next'];
+    if (fragNext != null && fragNext.isNotEmpty) {
+      final parsedNext = Uri.tryParse(fragNext);
+      final nextState = parsedNext?.queryParameters['sso_state'];
+      if (nextState != null && nextState.isNotEmpty) return nextState;
     }
 
     return null;
+  }
+
+  static Map<String, String> _extractFragmentParams(Uri uri) {
+    if (!uri.hasFragment || uri.fragment.isEmpty) return const {};
+    final fragment = uri.fragment;
+    final queryPart = fragment.contains('?')
+        ? fragment.split('?').last
+        : (fragment.startsWith('/') ? '' : fragment);
+    if (!queryPart.contains('=')) return const {};
+    try {
+      return Uri.splitQueryString(queryPart);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  static bool _hasParam(Uri uri, String key, Map<String, String> fragmentParams) {
+    final queryVal = uri.queryParameters[key];
+    if (queryVal != null && queryVal.trim().isNotEmpty) return true;
+    final fragVal = fragmentParams[key];
+    return fragVal != null && fragVal.trim().isNotEmpty;
+  }
+
+  /// Returns true when [uri] carries PKCE `code` callback parameters.
+  static bool hasPkceCodeInUri(Uri uri) {
+    final fragmentParams = _extractFragmentParams(uri);
+    return _hasParam(uri, 'code', fragmentParams);
+  }
+
+  /// Returns true when [uri] carries any Supabase or SunShade Hub auth callback
+  /// parameters (tokens, PKCE `code`, or OAuth error parameters) in query or fragment.
+  static bool hasAuthCallbackParams(Uri uri) {
+    if (extractTokensFromUri(uri) != null) return true;
+    final fragmentParams = _extractFragmentParams(uri);
+    const callbackKeys = [
+      'access_token',
+      'refresh_token',
+      'hub_jwt',
+      'token',
+      'code',
+      'error',
+      'error_code',
+      'error_description',
+    ];
+    for (final key in callbackKeys) {
+      if (_hasParam(uri, key, fragmentParams)) return true;
+    }
+    return false;
+  }
+
+  /// Validates whether an auth callback [uri] is authorized via either a matching
+  /// `sso_state` nonce or a trusted SunShade Hub referrer when no session exists.
+  static bool isAuthorizedCallbackUri(
+    Uri uri, {
+    String? expectedState,
+    String? referrer,
+    bool hasExistingSession = false,
+  }) {
+    if (!hasAuthCallbackParams(uri)) return false;
+    final callbackState = extractSsoStateFromUri(uri);
+    final hasMatchingState = expectedState != null &&
+        expectedState.isNotEmpty &&
+        callbackState == expectedState;
+    final hasTrustedHubEntry =
+        !hasExistingSession && isTrustedHubReferrer(referrer);
+    return hasMatchingState || hasTrustedHubEntry;
+  }
+
+  /// Evaluates startup URL callback authorization BEFORE `Supabase.initialize` runs.
+  ///
+  /// Unsolicited or state-mismatched callback parameters are stripped immediately
+  /// and `allowDetectSessionInUri` is set to `false` so `Supabase.initialize`
+  /// cannot install an attacker-controlled session from the URL.
+  static StartupAuthDecision prepareStartupAuth({
+    Uri? currentUri,
+    String? expectedState,
+    String? referrer,
+    VoidCallback? clearUrl,
+    VoidCallback? clearSavedState,
+  }) {
+    final uri = currentUri ?? Uri.base;
+    if (!hasAuthCallbackParams(uri)) {
+      return StartupAuthDecision(
+        initialUri: uri,
+        hasAuthCallback: false,
+        isAuthorizedCallback: false,
+        rejectedUnsolicitedCallback: false,
+        allowDetectSessionInUri: false,
+      );
+    }
+
+    final resolvedExpectedState = expectedState ?? peekSsoLoginState();
+    final resolvedReferrer = referrer ?? readDocumentReferrer();
+    final authorized = isAuthorizedCallbackUri(
+      uri,
+      expectedState: resolvedExpectedState,
+      referrer: resolvedReferrer,
+    );
+
+    if (!authorized) {
+      debugPrint(
+        '[SsoAuthHelper] Rejected unsolicited startup auth callback before Supabase initialization.',
+      );
+      (clearSavedState ?? consumeSsoLoginState)();
+      (clearUrl ?? clearUrlAuthTokens)();
+      return StartupAuthDecision(
+        initialUri: stripAuthTokensFromUri(uri),
+        hasAuthCallback: true,
+        isAuthorizedCallback: false,
+        rejectedUnsolicitedCallback: true,
+        allowDetectSessionInUri: false,
+        expectedState: resolvedExpectedState,
+        referrer: resolvedReferrer,
+      );
+    }
+
+    return StartupAuthDecision(
+      initialUri: uri,
+      hasAuthCallback: true,
+      isAuthorizedCallback: true,
+      rejectedUnsolicitedCallback: false,
+      allowDetectSessionInUri: hasPkceCodeInUri(uri),
+      expectedState: resolvedExpectedState,
+      referrer: resolvedReferrer,
+    );
   }
 
   /// Strips SSO callback tokens and transient handshake params from [uri] without
@@ -130,13 +267,21 @@ abstract final class SsoAuthHelper {
       ..remove('token')
       ..remove('user_id')
       ..remove('next')
-      ..remove('sso_state');
+      ..remove('sso_state')
+      ..remove('code')
+      ..remove('error')
+      ..remove('error_code')
+      ..remove('error_description');
 
     var fragment = uri.fragment;
     if (fragment.contains('access_token=') ||
         fragment.contains('refresh_token=') ||
         fragment.contains('hub_jwt=') ||
-        fragment.contains('token=')) {
+        fragment.contains('token=') ||
+        fragment.contains('code=') ||
+        fragment.contains('error=') ||
+        fragment.contains('error_code=') ||
+        fragment.contains('error_description=')) {
       if (fragment.startsWith('/')) {
         fragment = fragment.split('?').first;
       } else {
@@ -357,25 +502,63 @@ abstract final class SsoAuthHelper {
     required SupabaseClient client,
     required String supabaseUrl,
     Uri? currentUri,
+    StartupAuthDecision? startupDecision,
+    String? expectedState,
+    String? referrer,
+    VoidCallback? clearUrl,
+    bool detectSessionInUriEnabled = false,
   }) async {
-    final uri = currentUri ?? Uri.base;
+    if (startupDecision?.rejectedUnsolicitedCallback == true) {
+      (clearUrl ?? clearUrlAuthTokens)();
+      final session = client.auth.currentSession;
+      return session != null && !session.isExpired;
+    }
+
+    final uri = currentUri ?? startupDecision?.initialUri ?? Uri.base;
     final urlTokens = extractTokensFromUri(uri);
-    if (urlTokens != null) {
+    final hasCallback = urlTokens != null || hasAuthCallbackParams(uri);
+
+    if (hasCallback) {
       final callbackState = extractSsoStateFromUri(uri);
-      final expectedState = consumeSsoLoginState();
-      final hasMatchingState = expectedState != null &&
-          expectedState.isNotEmpty &&
-          callbackState == expectedState;
+      final resolvedExpectedState =
+          expectedState ?? consumeSsoLoginState() ?? startupDecision?.expectedState;
+      final resolvedReferrer =
+          referrer ?? startupDecision?.referrer ?? readDocumentReferrer();
+      final hasMatchingState = resolvedExpectedState != null &&
+          resolvedExpectedState.isNotEmpty &&
+          callbackState == resolvedExpectedState;
       final hasTrustedHubEntry = client.auth.currentSession == null &&
-          isTrustedHubReferrer(readDocumentReferrer());
+          isTrustedHubReferrer(resolvedReferrer);
+      final preAuthorized = startupDecision != null &&
+          startupDecision.hasAuthCallback &&
+          startupDecision.isAuthorizedCallback &&
+          uri == startupDecision.initialUri;
 
-      clearUrlAuthTokens();
+      (clearUrl ?? clearUrlAuthTokens)();
 
-      if (hasMatchingState || hasTrustedHubEntry) {
-        final ok = await _applyTokens(client, urlTokens);
-        if (ok) return true;
+      if (hasMatchingState || hasTrustedHubEntry || preAuthorized) {
+        if (urlTokens != null) {
+          final ok = await _applyTokens(client, urlTokens);
+          if (ok) return true;
+        } else if (client.auth.currentSession != null &&
+            !client.auth.currentSession!.isExpired) {
+          return true;
+        }
       } else {
         debugPrint('[SsoAuthHelper] Rejected unsolicited URL callback tokens.');
+        final session = client.auth.currentSession;
+        final uriDetectionDisabled = startupDecision != null &&
+            !startupDecision.allowDetectSessionInUri;
+        // Only sign out if URI detection was active and could have installed the
+        // unsolicited callback's session; never force-sign-out an existing
+        // persisted session when URL detection was already disabled.
+        if (!uriDetectionDisabled &&
+            detectSessionInUriEnabled &&
+            session != null) {
+          await client.auth.signOut(scope: SignOutScope.local);
+          return false;
+        }
+        return session != null && !session.isExpired;
       }
     }
 

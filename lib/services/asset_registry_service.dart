@@ -92,12 +92,26 @@ class PukHukAssetOverride {
 }
 
 class AssetRegistryService {
-  AssetRegistryService._internal();
+  AssetRegistryService._internal({
+    Future<ui.Image?> Function(String url)? imageLoader,
+    Future<List<PukHukCatalogAsset>> Function()? catalogLoader,
+  })  : _imageLoaderOverride = imageLoader,
+        _catalogLoaderOverride = catalogLoader;
 
   static final AssetRegistryService instance = AssetRegistryService._internal();
 
   /// Factory for isolated unit tests.
-  factory AssetRegistryService.create() => AssetRegistryService._internal();
+  factory AssetRegistryService.create({
+    Future<ui.Image?> Function(String url)? imageLoader,
+    Future<List<PukHukCatalogAsset>> Function()? catalogLoader,
+  }) =>
+      AssetRegistryService._internal(
+        imageLoader: imageLoader,
+        catalogLoader: catalogLoader,
+      );
+
+  final Future<ui.Image?> Function(String url)? _imageLoaderOverride;
+  final Future<List<PukHukCatalogAsset>> Function()? _catalogLoaderOverride;
 
   static const String cdnBaseUrl = 'https://cdn.sunshade.icu/assets/kenney';
   static const String appScope = 'puk-huk';
@@ -228,6 +242,18 @@ class AssetRegistryService {
   }) async {
     if (_hydrated && !force) {
       return seedCatalog;
+    }
+
+    if (_catalogLoaderOverride != null) {
+      try {
+        final overridden = await _catalogLoaderOverride!();
+        if (overridden.isNotEmpty) {
+          loadCatalog(overridden, scope: appScope);
+          return overridden;
+        }
+      } catch (err) {
+        debugPrint('[AssetRegistryService] Catalog loader override failed, using seed: $err');
+      }
     }
 
     if (supabaseClient != null) {
@@ -373,6 +399,12 @@ class AssetRegistryService {
     Duration timeout = const Duration(seconds: 4),
   }) async {
     try {
+      if (byteLoader == null && _imageLoaderOverride != null) {
+        return await _imageLoaderOverride!(url).timeout(
+          timeout,
+          onTimeout: () => null,
+        );
+      }
       if (byteLoader != null) {
         final data = await byteLoader(url).timeout(timeout);
         final bytes = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);

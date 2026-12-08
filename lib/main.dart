@@ -25,11 +25,14 @@ Future<void> main() async {
 
   await dotenv.load(fileName: '.env');
 
+  final startupAuth = SsoAuthHelper.prepareStartupAuth();
+
   await Supabase.initialize(
     url: SupabaseConfig.url,
     anonKey: SupabaseConfig.anonKey,
-    authOptions: const FlutterAuthClientOptions(
+    authOptions: FlutterAuthClientOptions(
       authFlowType: AuthFlowType.pkce,
+      detectSessionInUri: startupAuth.allowDetectSessionInUri,
     ),
   );
 
@@ -37,6 +40,7 @@ Future<void> main() async {
     await SsoAuthHelper.hydrateOnStartup(
       client: Supabase.instance.client,
       supabaseUrl: SupabaseConfig.url,
+      startupDecision: startupAuth,
     );
   } catch (e) {
     debugPrint('[Main] SSO startup hydration error: $e');

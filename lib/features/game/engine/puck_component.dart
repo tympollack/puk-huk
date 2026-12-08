@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 import 'package:flame_forge2d/flame_forge2d.dart';
@@ -29,6 +30,7 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
   final double restitution;
   final double linearDampingValue;
   final Vector2 _spawnPosition;
+  final AssetRegistryService _assetRegistry;
   String status;
 
   PuckComponent({
@@ -41,7 +43,9 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
     required this.linearDampingValue,
     required Vector2 position,
     this.status = 'active',
+    AssetRegistryService? assetRegistry,
   })  : _spawnPosition = position,
+        _assetRegistry = assetRegistry ?? AssetRegistryService.instance,
         super(renderBody: false);
 
   // ── Tracking state ──────────────────────────────────────────────────────
@@ -108,32 +112,76 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
   bool get isTracking => _isTracking;
 
   ui.Image? _puckSprite;
+  bool _disposed = false;
+  bool _isActive = false;
+  bool _isListenerAttached = false;
+  int _loadEpoch = 0;
+
+  @visibleForTesting
+  bool get isSwapListenerAttached => _isListenerAttached;
+
+  @visibleForTesting
+  ui.Image? get puckSprite => _puckSprite;
 
   Future<void> _loadPuckSprite() async {
-    final loaded = await AssetRegistryService.instance.loadCdnImage(resolvedPuckAssetUrl);
+    final epoch = ++_loadEpoch;
+    if (_disposed || !_isActive) return;
+    final loaded = await _assetRegistry.loadCdnImage(resolvedPuckAssetUrl);
+    if (_disposed || !_isActive || !isMounted || epoch != _loadEpoch) return;
     if (loaded != null) {
       _puckSprite = loaded;
     }
   }
 
   void _handleRegistrySwap() {
-    _loadPuckSprite();
+    if (_disposed || !isMounted) return;
+    unawaited(_loadPuckSprite());
+  }
+
+  void _attachSwapListener() {
+    if (_disposed || _isListenerAttached) return;
+    _assetRegistry.swapRevision.addListener(_handleRegistrySwap);
+    _isListenerAttached = true;
+  }
+
+  /// Unsubscribes asset listeners and invalidates any in-flight async loads.
+  void disposeAssetResources() {
+    _disposed = true;
+    _isActive = false;
+    _loadEpoch++;
+    if (_isListenerAttached) {
+      _assetRegistry.swapRevision.removeListener(_handleRegistrySwap);
+      _isListenerAttached = false;
+    }
   }
 
   @override
   Future<void> onLoad() async {
     await super.onLoad();
-    AssetRegistryService.instance.swapRevision.addListener(_handleRegistrySwap);
-    await _loadPuckSprite();
+    // Mount immediately with procedural puck artwork; CDN sprite loads
+    // asynchronously after mount so readiness never blocks on the network.
+  }
+
+  @override
+  void onMount() {
+    super.onMount();
+    final parentGame = _game;
+    if (_disposed || (parentGame != null && parentGame.isDisposed)) {
+      _disposed = true;
+      return;
+    }
+    _isActive = true;
+    _attachSwapListener();
+    unawaited(_loadPuckSprite());
   }
 
   @override
   void onRemove() {
-    AssetRegistryService.instance.swapRevision.removeListener(_handleRegistrySwap);
+    disposeAssetResources();
     super.onRemove();
   }
 
-  String get resolvedPuckAssetUrl => AssetRegistryService.instance.resolvePuckUrl();
+  String get resolvedPuckAssetUrl => _assetRegistry.resolvePuckUrl();
 
   Vector2 consumeAimImpulse() {
     final impulse = _aimImpulse.clone();
