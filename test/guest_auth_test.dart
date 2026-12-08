@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:puk_huk/core/providers/auth_provider.dart';
+import 'package:puk_huk/core/supabase_config.dart';
 import 'package:puk_huk/data/models/player_model.dart';
 import 'package:puk_huk/features/auth/screens/login_screen.dart';
 import 'package:puk_huk/services/player_repository.dart';
@@ -185,6 +186,90 @@ void main() {
       );
       expect(await enabledService.isGuestPlayEnabled(), isTrue);
       expect(probedNetwork, isFalse);
+    });
+
+    test('isGuestPlayEnabled returns false when disable_signup is true even if anonymous_users is true', () async {
+      var signInAttempted = false;
+      final mockHttp = MockClient((request) async {
+        if (request.url.path == '/auth/v1/settings') {
+          return http.Response(
+            jsonEncode({
+              'disable_signup': true,
+              'external': {'anonymous_users': true},
+            }),
+            200,
+          );
+        }
+        signInAttempted = true;
+        return http.Response('{}', 422);
+      });
+      final client = createSupabaseClient(mockHttp);
+      addTearDown(client.dispose);
+
+      final service = AuthService(
+        client,
+        _FakePlayerRepository(client),
+        httpClient: mockHttp,
+        supabaseUrl: 'https://proj.supabase.co',
+        supabaseAnonKey: 'anon-key-123',
+        envOverrideReader: () => null,
+      );
+
+      expect(await service.isGuestPlayEnabled(), isFalse);
+      await expectLater(
+        service.signInAsGuest(),
+        throwsA(isA<AuthException>()),
+      );
+      expect(signInAttempted, isFalse);
+    });
+
+    test('SupabaseConfig.resolveAnonymousAuthOverride handles false, true, empty fallback, and unset', () {
+      expect(
+        SupabaseConfig.resolveAnonymousAuthOverride(
+          env: {'ENABLE_GUEST_PLAY': 'false'},
+        ),
+        isFalse,
+      );
+      expect(
+        SupabaseConfig.resolveAnonymousAuthOverride(
+          env: {'ENABLE_GUEST_PLAY': 'true'},
+        ),
+        isTrue,
+      );
+      // Empty/whitespace primary key must not mask a configured fallback alias
+      expect(
+        SupabaseConfig.resolveAnonymousAuthOverride(
+          env: {
+            'ENABLE_GUEST_PLAY': '   ',
+            'ALLOW_GUEST_PLAY': 'false',
+          },
+        ),
+        isFalse,
+      );
+      expect(
+        SupabaseConfig.resolveAnonymousAuthOverride(
+          env: {
+            'ENABLE_GUEST_PLAY': '',
+            'ALLOW_GUEST_PLAY': '',
+            'SUPABASE_ANONYMOUS_AUTH': 'true',
+          },
+        ),
+        isTrue,
+      );
+      expect(
+        SupabaseConfig.resolveAnonymousAuthOverride(
+          env: {'ENABLE_GUEST_PLAY': ''},
+          dartDefineValue: 'false',
+        ),
+        isFalse,
+      );
+      expect(
+        SupabaseConfig.resolveAnonymousAuthOverride(
+          env: {},
+          dartDefineValue: '',
+        ),
+        isNull,
+      );
     });
 
     testWidgets('LoginScreen shows Play as Guest when anonymous auth is enabled', (tester) async {

@@ -18,18 +18,11 @@ abstract final class SupabaseConfig {
       (dotenv.isInitialized ? dotenv.env['SUPABASE_ANON_KEY'] : null) ??
       'YOUR_SUPABASE_ANON_KEY';
 
-  /// Optional explicit deployment override for guest/anonymous play
-  /// (`ENABLE_GUEST_PLAY`, `ALLOW_GUEST_PLAY`, or `SUPABASE_ANONYMOUS_AUTH`).
-  static bool? get anonymousAuthOverride {
-    const dartDefine = String.fromEnvironment('ENABLE_GUEST_PLAY');
-    final raw = (dotenv.isInitialized
-            ? (dotenv.env['ENABLE_GUEST_PLAY'] ??
-                dotenv.env['ALLOW_GUEST_PLAY'] ??
-                dotenv.env['SUPABASE_ANONYMOUS_AUTH'])
-            : null) ??
-        (dartDefine.isNotEmpty ? dartDefine : null);
+  /// Parses an explicit boolean deployment override string (`true`/`1`/`yes`, `false`/`0`/`no`).
+  static bool? parseAnonymousAuthValue(String? raw) {
     if (raw == null) return null;
     final normalized = raw.trim().toLowerCase();
+    if (normalized.isEmpty) return null;
     if (normalized == 'true' || normalized == '1' || normalized == 'yes') {
       return true;
     }
@@ -37,5 +30,42 @@ abstract final class SupabaseConfig {
       return false;
     }
     return null;
+  }
+
+  /// Resolves the first non-empty guest/anonymous auth override from [env]
+  /// (`ENABLE_GUEST_PLAY`, `ALLOW_GUEST_PLAY`, `SUPABASE_ANONYMOUS_AUTH`)
+  /// or [dartDefineValue]. An unset or empty key never masks a configured alias.
+  static bool? resolveAnonymousAuthOverride({
+    Map<String, String>? env,
+    String? dartDefineValue,
+  }) {
+    const envKeys = [
+      'ENABLE_GUEST_PLAY',
+      'ALLOW_GUEST_PLAY',
+      'SUPABASE_ANONYMOUS_AUTH',
+    ];
+    if (env != null) {
+      for (final key in envKeys) {
+        final raw = env[key];
+        if (raw != null && raw.trim().isNotEmpty) {
+          final parsed = parseAnonymousAuthValue(raw);
+          if (parsed != null) return parsed;
+        }
+      }
+    }
+    if (dartDefineValue != null && dartDefineValue.trim().isNotEmpty) {
+      return parseAnonymousAuthValue(dartDefineValue);
+    }
+    return null;
+  }
+
+  /// Optional explicit deployment override for guest/anonymous play
+  /// (`ENABLE_GUEST_PLAY`, `ALLOW_GUEST_PLAY`, or `SUPABASE_ANONYMOUS_AUTH`).
+  static bool? get anonymousAuthOverride {
+    const dartDefine = String.fromEnvironment('ENABLE_GUEST_PLAY');
+    return resolveAnonymousAuthOverride(
+      env: dotenv.isInitialized ? dotenv.env : null,
+      dartDefineValue: dartDefine,
+    );
   }
 }

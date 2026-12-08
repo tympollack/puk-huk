@@ -33,11 +33,6 @@ Future<void> main() async {
     authOptions: FlutterAuthClientOptions(
       authFlowType: AuthFlowType.pkce,
       detectSessionInUri: startupAuth.allowDetectSessionInUri,
-      detectSessionInUriPredicate: (uri) => SsoAuthHelper.isAuthorizedCallbackUri(
-        uri,
-        expectedState: startupAuth.expectedState,
-        referrer: startupAuth.referrer,
-      ),
     ),
   );
 

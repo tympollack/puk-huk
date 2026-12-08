@@ -506,13 +506,12 @@ abstract final class SsoAuthHelper {
     String? expectedState,
     String? referrer,
     VoidCallback? clearUrl,
+    bool detectSessionInUriEnabled = false,
   }) async {
     if (startupDecision?.rejectedUnsolicitedCallback == true) {
       (clearUrl ?? clearUrlAuthTokens)();
-      if (client.auth.currentSession != null) {
-        await client.auth.signOut(scope: SignOutScope.local);
-      }
-      return false;
+      final session = client.auth.currentSession;
+      return session != null && !session.isExpired;
     }
 
     final uri = currentUri ?? startupDecision?.initialUri ?? Uri.base;
@@ -547,10 +546,19 @@ abstract final class SsoAuthHelper {
         }
       } else {
         debugPrint('[SsoAuthHelper] Rejected unsolicited URL callback tokens.');
-        if (client.auth.currentSession != null) {
+        final session = client.auth.currentSession;
+        final uriDetectionDisabled = startupDecision != null &&
+            !startupDecision.allowDetectSessionInUri;
+        // Only sign out if URI detection was active and could have installed the
+        // unsolicited callback's session; never force-sign-out an existing
+        // persisted session when URL detection was already disabled.
+        if (!uriDetectionDisabled &&
+            detectSessionInUriEnabled &&
+            session != null) {
           await client.auth.signOut(scope: SignOutScope.local);
+          return false;
         }
-        return false;
+        return session != null && !session.isExpired;
       }
     }
 

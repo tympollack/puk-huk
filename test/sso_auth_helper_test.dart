@@ -231,24 +231,30 @@ void main() {
       expect(pkceDecision.allowDetectSessionInUri, isTrue);
     });
 
-    test('hydrateOnStartup clears any active session when an unsolicited callback is rejected', () async {
+    test('hydrateOnStartup never admits a session when unsolicited callback arrives with no existing session', () async {
       final attackerJwt = _makeJwt(sub: 'attacker', expSeconds: 9999999999);
       final client = createTestSupabaseClient(attackerJwt);
       addTearDown(client.dispose);
 
-      // Simulate Supabase.initialize having pre-installed a session before hydrateOnStartup ran
-      await client.auth.setSession('preinstalled_refresh_token');
-      expect(client.auth.currentSession, isNotNull);
+      expect(client.auth.currentSession, isNull);
 
       var urlCleared = false;
-      final hydrated = await SsoAuthHelper.hydrateOnStartup(
-        client: client,
-        supabaseUrl: 'https://example.supabase.co',
+      final decision = SsoAuthHelper.prepareStartupAuth(
         currentUri: Uri.parse(
           'https://pukhuk.sunshade.icu/?access_token=$attackerJwt&refresh_token=evil_ref&sso_state=invalid',
         ),
         expectedState: 'valid_state',
         referrer: 'https://evil.example.com/',
+        clearUrl: () => urlCleared = true,
+        clearSavedState: () {},
+      );
+      expect(decision.allowDetectSessionInUri, isFalse);
+      expect(decision.rejectedUnsolicitedCallback, isTrue);
+
+      final hydrated = await SsoAuthHelper.hydrateOnStartup(
+        client: client,
+        supabaseUrl: 'https://example.supabase.co',
+        startupDecision: decision,
         clearUrl: () => urlCleared = true,
       );
 
@@ -257,7 +263,40 @@ void main() {
       expect(client.auth.currentSession, isNull);
     });
 
-    test('hydrateOnStartup clears session if startupDecision rejected unsolicited callback', () async {
+    test('hydrateOnStartup preserves an existing persisted session when startupDecision rejects an unsolicited callback', () async {
+      final validJwt = _makeJwt(sub: 'user-1', expSeconds: 9999999999);
+      final client = createTestSupabaseClient(validJwt);
+      addTearDown(client.dispose);
+
+      // Restore the player's own persisted session (URL detection was disabled by prepareStartupAuth)
+      await client.auth.setSession('ref_valid');
+      expect(client.auth.currentSession?.user.id, equals('user-1'));
+
+      var urlCleared = false;
+      final decision = SsoAuthHelper.prepareStartupAuth(
+        currentUri: Uri.parse('https://pukhuk.sunshade.icu/?code=evil_code'),
+        expectedState: 'expected_state',
+        referrer: 'https://evil.example.com/',
+        clearUrl: () => urlCleared = true,
+        clearSavedState: () {},
+      );
+      expect(decision.allowDetectSessionInUri, isFalse);
+      expect(decision.rejectedUnsolicitedCallback, isTrue);
+
+      final hydrated = await SsoAuthHelper.hydrateOnStartup(
+        client: client,
+        supabaseUrl: 'https://example.supabase.co',
+        startupDecision: decision,
+        clearUrl: () => urlCleared = true,
+      );
+
+      expect(hydrated, isTrue);
+      expect(urlCleared, isTrue);
+      expect(client.auth.currentSession, isNotNull);
+      expect(client.auth.currentSession!.user.id, equals('user-1'));
+    });
+
+    test('hydrateOnStartup signs out session if URI detection was enabled and callback is rejected', () async {
       final attackerJwt = _makeJwt(sub: 'attacker', expSeconds: 9999999999);
       final client = createTestSupabaseClient(attackerJwt);
       addTearDown(client.dispose);
@@ -265,19 +304,16 @@ void main() {
       await client.auth.setSession('preinstalled_refresh_token');
       expect(client.auth.currentSession, isNotNull);
 
-      final decision = SsoAuthHelper.prepareStartupAuth(
-        currentUri: Uri.parse('https://pukhuk.sunshade.icu/?code=evil_code'),
-        expectedState: 'expected_state',
-        referrer: '',
-        clearUrl: () {},
-        clearSavedState: () {},
-      );
-
       final hydrated = await SsoAuthHelper.hydrateOnStartup(
         client: client,
         supabaseUrl: 'https://example.supabase.co',
-        startupDecision: decision,
+        currentUri: Uri.parse(
+          'https://pukhuk.sunshade.icu/?access_token=$attackerJwt&refresh_token=evil_ref&sso_state=invalid',
+        ),
+        expectedState: 'valid_state',
+        referrer: 'https://evil.example.com/',
         clearUrl: () {},
+        detectSessionInUriEnabled: true,
       );
 
       expect(hydrated, isFalse);

@@ -137,9 +137,10 @@ class AuthService {
       }
 
       final decoded = jsonDecode(response.body);
-      final external =
-          decoded is Map<String, dynamic> ? decoded['external'] : null;
-      final enabled = external is Map<String, dynamic> &&
+      final settings = decoded is Map<String, dynamic> ? decoded : null;
+      final external = settings?['external'];
+      final enabled = settings?['disable_signup'] != true &&
+          external is Map<String, dynamic> &&
           external['anonymous_users'] == true;
       _cachedGuestPlayEnabled = enabled;
       return enabled;
