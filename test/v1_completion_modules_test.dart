@@ -1,13 +1,19 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:puk_huk/core/auth/pukhuk_auth_handler.dart';
+import 'package:puk_huk/core/providers/auth_provider.dart';
 import 'package:puk_huk/core/supabase_config.dart';
 import 'package:puk_huk/data/models/game_session_model.dart';
+import 'package:puk_huk/features/game/providers/game_providers.dart';
+import 'package:puk_huk/features/lobby/screens/lobby_screen.dart';
+import 'package:puk_huk/mock/mock_providers.dart';
 import 'package:puk_huk/mock/mock_pukhuk_fixtures.dart';
 import 'package:puk_huk/models/pukhuk_achievement.dart';
 import 'package:puk_huk/models/shot_telemetry.dart';
 import 'package:puk_huk/services/hub_bounty_bridge.dart';
+import 'package:puk_huk/services/leaderboard_service.dart';
 import 'package:puk_huk/services/pukhuk_audio_controller.dart';
 import 'package:puk_huk/services/realtime_sync_service.dart';
 import 'package:puk_huk/theme/pukhuk_board_skins.dart';
@@ -209,6 +215,91 @@ void main() {
       ),
       isFalse,
     );
+  });
+
+  test('HubBountyBridge routes prod vs staging and blocks plaintext HTTP tokens', () async {
+    expect(
+      HubBountyBridge.defaultEndpointFor(Uri.parse('https://pukhuk.sunshade.icu/lobby')),
+      'https://hub.sunshade.icu/api/v1/bounties/attest',
+    );
+    expect(
+      HubBountyBridge.defaultEndpointFor(Uri.parse('https://pukhuk-stag.sunshade.icu/lobby')),
+      'https://hub-stag.sunshade.icu/api/v1/bounties/attest',
+    );
+    expect(
+      HubBountyBridge.defaultEndpointFor(Uri.parse('https://puk-huk-preview.vercel.app')),
+      'https://hub-stag.sunshade.icu/api/v1/bounties/attest',
+    );
+
+    expect(HubBountyBridge.isSecureEndpoint(Uri.parse('https://hub.sunshade.icu/x')), isTrue);
+    expect(HubBountyBridge.isSecureEndpoint(Uri.parse('http://localhost:3000/x')), isTrue);
+    expect(HubBountyBridge.isSecureEndpoint(Uri.parse('http://127.0.0.1:3000/x')), isTrue);
+    expect(HubBountyBridge.isSecureEndpoint(Uri.parse('http://hub.sunshade.icu/x')), isFalse);
+
+    var called = false;
+    final insecure = HubBountyBridge(
+      httpClient: MockClient((_) async {
+        called = true;
+        return http.Response('ok', 200);
+      }),
+      endpointUrl: 'http://hub.sunshade.icu/api/v1/bounties/attest',
+    );
+    final result = await insecure.attestMatchCompleted(
+      matchId: 'm-3',
+      userId: 'u-1',
+      userScore: 15,
+      opponentScore: 10,
+      isRanked: true,
+      accessToken: 'secret-token',
+    );
+    expect(result, isFalse);
+    expect(called, isFalse);
+  });
+
+  test('Offline mock mode skips Supabase and serves sandbox fixtures via providers', () async {
+    expect(
+      shouldBootInOfflineMockMode(
+        isMockMode: true,
+        supabaseUrl: 'YOUR_SUPABASE_URL',
+        supabaseAnonKey: 'YOUR_SUPABASE_ANON_KEY',
+      ),
+      isTrue,
+    );
+    expect(
+      shouldBootInOfflineMockMode(
+        isMockMode: true,
+        supabaseUrl: 'https://live.supabase.co',
+        supabaseAnonKey: 'real-anon-key',
+      ),
+      isFalse,
+    );
+    expect(
+      shouldBootInOfflineMockMode(
+        isMockMode: false,
+        supabaseUrl: 'YOUR_SUPABASE_URL',
+        supabaseAnonKey: 'YOUR_SUPABASE_ANON_KEY',
+      ),
+      isFalse,
+    );
+
+    final container = ProviderContainer(overrides: buildOfflineMockOverrides());
+    addTearDown(container.dispose);
+
+    final authId = container.read(authStateProvider).value;
+    final player = await container.read(currentPlayerProvider.future);
+    final board = await container.read(globalLeaderboardProvider.future);
+    final speedBoard = await container.read(globalSpeedLeaderboardProvider.future);
+    final tournaments = container.read(activeTournamentsProvider).value;
+    final session = container
+        .read(gameSessionProvider(MockPukHukFixtures.activeSessionId))
+        .value;
+
+    expect(authId, MockPukHukFixtures.localPlayerId);
+    expect(player?.uid, MockPukHukFixtures.localPlayerId);
+    expect(board.length, 3);
+    expect(speedBoard.first.highestPuckSpeed, greaterThanOrEqualTo(speedBoard.last.highestPuckSpeed));
+    expect(tournaments, isEmpty);
+    expect(session?.boardState.length, 6);
   });
 
   test('MockPukHukFixtures & SupabaseConfig.resolveMockMode behave deterministically', () {

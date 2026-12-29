@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 
 import '../../../core/theme/puk_huk_theme.dart';
 import '../../../data/models/game_session_model.dart';
+import '../../../engine/cancellation_scoring.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../services/asset_registry_service.dart';
 import '../../../services/pukhuk_audio_controller.dart';
@@ -133,15 +134,14 @@ class _HudOverlay extends ConsumerWidget {
   }
 
   static int _leadingZoneFor(GameSessionState session) {
-    final valid = session.boardState.where((p) => p.status != 'knocked_off').toList();
+    final valid = session.boardState
+        .where((p) =>
+            p.status != 'knocked_off' &&
+            CancellationScoring.isWithinFarEdge(p.y))
+        .toList();
     if (valid.isEmpty) return 0;
     valid.sort((a, b) => a.y.compareTo(b.y));
-    final fraction = (3.66 - valid.first.y) / 3.66;
-    if (fraction >= 0.98) return 4;
-    if (fraction >= 0.88) return 3;
-    if (fraction >= 0.77) return 2;
-    if (fraction >= 0.66) return 1;
-    return 0;
+    return CancellationScoring.pointsForY(valid.first.y);
   }
 }
 

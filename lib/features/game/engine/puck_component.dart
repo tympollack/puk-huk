@@ -9,6 +9,7 @@ import 'board_boundary_component.dart';
 import '../../../game/vfx/puck_shadow_and_rim.dart';
 import '../../../services/asset_registry_service.dart';
 import '../../../services/pukhuk_audio_controller.dart';
+import '../../../theme/pukhuk_board_skins.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PuckComponent — a single shuffleboard puck with full physics simulation.
@@ -33,6 +34,7 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
   final double linearDampingValue;
   final Vector2 _spawnPosition;
   final AssetRegistryService _assetRegistry;
+  final PukHukPuckSkin _puckSkin;
   String status;
 
   PuckComponent({
@@ -46,9 +48,13 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
     required Vector2 position,
     this.status = 'active',
     AssetRegistryService? assetRegistry,
+    PukHukPuckSkin? puckSkin,
   })  : _spawnPosition = position,
         _assetRegistry = assetRegistry ?? AssetRegistryService.instance,
+        _puckSkin = puckSkin ?? PukHukBoardSkins.puckSkins.first,
         super(renderBody: false);
+
+  PukHukPuckSkin get puckSkin => _puckSkin;
 
   // ── Tracking state ──────────────────────────────────────────────────────
   double peakSpeed = 0.0;       // m/s — highest velocity reached this throw
@@ -374,7 +380,7 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
         ..shader = ui.Gradient.radial(
           Offset(-radius * 0.2, -radius * 0.2),
           radius,
-          const [Color(0xFF5A6370), Color(0xFF0A0D12)],
+          [_puckSkin.casingLight, _puckSkin.casingDark],
         );
       canvas.drawCircle(Offset.zero, radius, casingPaint);
     }
@@ -398,12 +404,15 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
       ..maskFilter = const MaskFilter.blur(BlurStyle.solid, 1);
     canvas.drawCircle(Offset.zero, radius * 0.75, neonPaint);
 
-    // 5. Center Cap Dome
+    // 5. Center Cap Dome (uses equipped puck skin while ring stays team-colored)
     final capPaint = Paint()
       ..shader = ui.Gradient.radial(
         Offset(-radius * 0.2, -radius * 0.2),
         radius * 0.6,
-        const [Color(0xFF2C313A), Color(0xFF000000)],
+        [
+          Color.lerp(_puckSkin.casingLight, Colors.black, 0.45)!,
+          _puckSkin.casingDark,
+        ],
       );
     canvas.drawCircle(Offset.zero, radius * 0.6, capPaint);
     

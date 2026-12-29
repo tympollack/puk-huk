@@ -52,7 +52,13 @@ class _LeaderboardScreenState extends ConsumerState<LeaderboardScreen> {
               selected: {_mode},
               onSelectionChanged: (selected) {
                 if (selected.isNotEmpty) {
-                  setState(() => _mode = selected.first);
+                  final nextMode = selected.first;
+                  if (nextMode == _LeaderboardMode.topSpeed) {
+                    ref.invalidate(globalSpeedLeaderboardProvider);
+                  } else {
+                    ref.invalidate(globalLeaderboardProvider);
+                  }
+                  setState(() => _mode = nextMode);
                 }
               },
             ),

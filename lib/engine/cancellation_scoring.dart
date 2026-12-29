@@ -34,6 +34,7 @@ class RoundScoreResult {
 
 abstract final class CancellationScoring {
   static const double defaultBoardLength = 3.66;
+  static const double defaultPuckRadius = 0.055;
   static const double foulLineFraction = 0.50;
   static const double zone1StartFraction = 0.66;
   static const double zone2StartFraction = 0.77;
@@ -42,16 +43,28 @@ abstract final class CancellationScoring {
   static const int winningScore = 15;
   static const int pucksPerRound = 8;
 
+  /// Returns true when a puck centered at [y] still rests on or overhangs the
+  /// lane (matching Forge2D's `pos.y < -radius` drop-off boundary).
+  static bool isWithinFarEdge(
+    double y, {
+    double boardLength = defaultBoardLength,
+    double puckRadius = defaultPuckRadius,
+  }) =>
+      y.isFinite && y >= -puckRadius && y <= boardLength;
+
   /// Returns zone points for a puck resting at [y] on a board of [boardLength].
   ///
-  /// Returns `0` for pucks short of Zone 1, past the far edge (`y < 0`), or
-  /// behind the foul line. Returns `1`, `2`, `3`, or `4` (hanger).
+  /// Returns `0` for pucks short of Zone 1, completely past the far edge
+  /// (`y < -puckRadius`), or behind the foul line. Returns `1`, `2`, `3`, or
+  /// `4` (hanger, including pucks overhanging the lip at `-puckRadius <= y <= 0`).
   static int pointsForY(
     double y, {
     double boardLength = defaultBoardLength,
+    double puckRadius = defaultPuckRadius,
   }) {
-    if (y.isNaN || !y.isFinite) return 0;
-    if (y < 0 || y > boardLength) return 0;
+    if (!isWithinFarEdge(y, boardLength: boardLength, puckRadius: puckRadius)) {
+      return 0;
+    }
 
     final distance = boardLength - y;
     final fraction = distance / boardLength;
@@ -69,6 +82,7 @@ abstract final class CancellationScoring {
     required String player1Id,
     required String player2Id,
     double boardLength = defaultBoardLength,
+    double puckRadius = defaultPuckRadius,
     int targetScore = winningScore,
   }) {
     final updatedScores = Map<String, int>.from(currentScores);
@@ -76,9 +90,7 @@ abstract final class CancellationScoring {
     final validPucks = pucks
         .where((p) =>
             p.status != 'knocked_off' &&
-            p.y.isFinite &&
-            p.y >= 0 &&
-            p.y <= boardLength &&
+            isWithinFarEdge(p.y, boardLength: boardLength, puckRadius: puckRadius) &&
             (boardLength - p.y) / boardLength >= foulLineFraction)
         .toList()
       ..sort((a, b) => a.y.compareTo(b.y)); // smallest y = furthest down the board
@@ -102,7 +114,11 @@ abstract final class CancellationScoring {
       } else {
         for (final puck in validPucks) {
           if (puck.ownerId == roundWinnerId && puck.y < cutoffY) {
-            final pts = pointsForY(puck.y, boardLength: boardLength);
+            final pts = pointsForY(
+              puck.y,
+              boardLength: boardLength,
+              puckRadius: puckRadius,
+            );
             if (pts > 0) {
               pointsAwarded += pts;
               scoringPucks.add(puck);

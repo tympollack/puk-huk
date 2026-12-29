@@ -8,6 +8,7 @@ import 'core/router/app_router.dart';
 import 'core/services/sso_auth_helper.dart';
 import 'core/supabase_config.dart';
 import 'core/theme/puk_huk_theme.dart';
+import 'mock/mock_providers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -27,6 +28,23 @@ Future<void> main() async {
     await dotenv.load(fileName: '.env');
   } catch (e) {
     debugPrint('[Main] .env load skipped: $e');
+  }
+
+  final offlineMock = shouldBootInOfflineMockMode(
+    isMockMode: SupabaseConfig.isMockMode,
+    supabaseUrl: SupabaseConfig.url,
+    supabaseAnonKey: SupabaseConfig.anonKey,
+  );
+
+  if (offlineMock) {
+    debugPrint('[Main] Booting in offline sandbox mock mode (PUKHUK_MOCK_MODE=true).');
+    runApp(
+      ProviderScope(
+        overrides: buildOfflineMockOverrides(),
+        child: const PukHukApp(),
+      ),
+    );
+    return;
   }
 
   final startupAuth = SsoAuthHelper.prepareStartupAuth();

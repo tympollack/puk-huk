@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -14,23 +16,55 @@ import '../../../services/match_history_service.dart';
 import '../../../services/matchmaking_service.dart';
 import '../../../widgets/lobby/tournament_bracket_card.dart';
 
-/// Fetches active/open tournaments from `pukhuk.tournaments` (empty list on zero rows).
-final _activeTournamentsProvider = FutureProvider<List<PukHukTournament>>((ref) async {
-  try {
-    final rows = await Supabase.instance.client
-        .schema('pukhuk')
-        .from('tournaments')
-        .select()
-        .inFilter('status', ['open', 'active'])
-        .order('starts_at', ascending: true)
-        .limit(10);
-    return (rows as List)
-        .cast<Map<String, dynamic>>()
-        .map(PukHukTournament.fromSupabase)
-        .toList();
-  } catch (_) {
-    return const [];
+/// Streams active/open tournaments from `pukhuk.tournaments` and refreshes
+/// whenever rows are inserted, updated, or deleted.
+final activeTournamentsProvider =
+    StreamProvider.autoDispose<List<PukHukTournament>>((ref) {
+  final controller = StreamController<List<PukHukTournament>>();
+  final supabase = Supabase.instance.client;
+
+  Future<void> fetch() async {
+    try {
+      final rows = await supabase
+          .schema('pukhuk')
+          .from('tournaments')
+          .select()
+          .inFilter('status', ['open', 'active'])
+          .order('starts_at', ascending: true)
+          .limit(10);
+      if (!controller.isClosed) {
+        controller.add(
+          (rows as List)
+              .cast<Map<String, dynamic>>()
+              .map(PukHukTournament.fromSupabase)
+              .toList(),
+        );
+      }
+    } catch (_) {
+      if (!controller.isClosed) {
+        controller.add(const []);
+      }
+    }
   }
+
+  fetch();
+
+  final channel = supabase
+      .channel('pukhuk_tournaments_live')
+      .onPostgresChanges(
+        event: PostgresChangeEvent.all,
+        schema: 'pukhuk',
+        table: 'tournaments',
+        callback: (_) => fetch(),
+      )
+      .subscribe();
+
+  ref.onDispose(() {
+    supabase.removeChannel(channel);
+    controller.close();
+  });
+
+  return controller.stream;
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -44,7 +78,7 @@ class LobbyScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final player = ref.watch(currentPlayerProvider).value;
-    final tournamentsAsync = ref.watch(_activeTournamentsProvider);
+    final tournamentsAsync = ref.watch(activeTournamentsProvider);
 
     return Scaffold(
       appBar: AppBar(
@@ -184,129 +218,210 @@ class LobbyScreen extends ConsumerWidget {
     String? createdCode;
     String? errorMsg;
     bool busy = false;
+    bool navigated = false;
+    RealtimeChannel? roomChannel;
+
+    Future<void> detachRoomChannel() async {
+      final ch = roomChannel;
+      roomChannel = null;
+      if (ch != null) {
+        try {
+          await Supabase.instance.client.removeChannel(ch);
+        } catch (_) {}
+      }
+    }
 
     await showDialog<void>(
       context: context,
       builder: (dialogCtx) => StatefulBuilder(
-        builder: (ctx, setState) => AlertDialog(
-          backgroundColor: PukHukTheme.cardBg,
-          title: const Text('TABLE INVITE (1V1)'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ElevatedButton.icon(
-                onPressed: busy
-                    ? null
-                    : () async {
-                        setState(() {
-                          busy = true;
-                          errorMsg = null;
-                        });
-                        try {
-                          final code = await ref
-                              .read(matchmakingServiceProvider)
-                              .createPrivateRoom();
-                          setState(() => createdCode = code);
-                        } catch (e) {
-                          setState(() => errorMsg = e.toString());
-                        } finally {
-                          setState(() => busy = false);
-                        }
-                      },
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('GENERATE CODE'),
-              ),
-              if (createdCode != null) ...[
-                const SizedBox(height: 10),
-                InkWell(
-                  onTap: () {
-                    Clipboard.setData(ClipboardData(text: createdCode!));
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Room code copied!')),
-                    );
+        builder: (ctx, setState) {
+          void handleRoomJoined(String sessionId) {
+            if (navigated || !dialogCtx.mounted) return;
+            navigated = true;
+            unawaited(detachRoomChannel());
+            Navigator.pop(dialogCtx);
+            if (context.mounted) {
+              context.push(Routes.gameWithId(sessionId));
+            }
+          }
+
+          Future<void> watchHostedRoom(String code) async {
+            await detachRoomChannel();
+            final supabase = Supabase.instance.client;
+
+            Future<void> checkRoom() async {
+              try {
+                final row = await supabase
+                    .schema('pukhuk')
+                    .from('private_rooms')
+                    .select('status, session_id')
+                    .eq('code', code)
+                    .maybeSingle();
+                final sessionId = row?['session_id'] as String?;
+                if (row?['status'] == 'active' &&
+                    sessionId != null &&
+                    sessionId.isNotEmpty) {
+                  handleRoomJoined(sessionId);
+                }
+              } catch (_) {}
+            }
+
+            roomChannel = supabase
+                .channel('private_room_host_$code')
+                .onPostgresChanges(
+                  event: PostgresChangeEvent.update,
+                  schema: 'pukhuk',
+                  table: 'private_rooms',
+                  filter: PostgresChangeFilter(
+                    type: PostgresChangeFilterType.eq,
+                    column: 'code',
+                    value: code,
+                  ),
+                  callback: (payload) {
+                    final row = payload.newRecord;
+                    final sessionId = row['session_id'] as String?;
+                    if (row['status'] == 'active' &&
+                        sessionId != null &&
+                        sessionId.isNotEmpty) {
+                      handleRoomJoined(sessionId);
+                    }
                   },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 10),
-                    decoration: BoxDecoration(
-                      color: PukHukTheme.surface,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: PukHukTheme.eloGold),
-                    ),
-                    child: Text(
-                      createdCode!,
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.orbitron(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w700,
-                        color: PukHukTheme.eloGold,
-                        letterSpacing: 4,
+                )
+                .subscribe();
+
+            await checkRoom();
+          }
+
+          return AlertDialog(
+            backgroundColor: PukHukTheme.cardBg,
+            title: const Text('TABLE INVITE (1V1)'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ElevatedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          setState(() {
+                            busy = true;
+                            errorMsg = null;
+                          });
+                          try {
+                            final code = await ref
+                                .read(matchmakingServiceProvider)
+                                .createPrivateRoom();
+                            setState(() => createdCode = code);
+                            unawaited(watchHostedRoom(code));
+                          } catch (e) {
+                            setState(() => errorMsg = e.toString());
+                          } finally {
+                            if (ctx.mounted) {
+                              setState(() => busy = false);
+                            }
+                          }
+                        },
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('GENERATE CODE'),
+                ),
+                if (createdCode != null) ...[
+                  const SizedBox(height: 10),
+                  InkWell(
+                    onTap: () {
+                      Clipboard.setData(ClipboardData(text: createdCode!));
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Room code copied!')),
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      decoration: BoxDecoration(
+                        color: PukHukTheme.surface,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: PukHukTheme.eloGold),
+                      ),
+                      child: Column(
+                        children: [
+                          Text(
+                            createdCode!,
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.orbitron(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                              color: PukHukTheme.eloGold,
+                              letterSpacing: 4,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Waiting for opponent to join...',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
                       ),
                     ),
                   ),
+                ],
+                const SizedBox(height: 16),
+                TextField(
+                  controller: codeController,
+                  maxLength: 6,
+                  textCapitalization: TextCapitalization.characters,
+                  decoration: const InputDecoration(
+                    labelText: 'Enter 6-char invite code',
+                    counterText: '',
+                  ),
                 ),
-              ],
-              const SizedBox(height: 16),
-              TextField(
-                controller: codeController,
-                maxLength: 6,
-                textCapitalization: TextCapitalization.characters,
-                decoration: const InputDecoration(
-                  labelText: 'Enter 6-char invite code',
-                  counterText: '',
-                ),
-              ),
-              const SizedBox(height: 10),
-              OutlinedButton(
-                onPressed: busy
-                    ? null
-                    : () async {
-                        final code = codeController.text.trim().toUpperCase();
-                        if (code.length != 6) {
-                          setState(() => errorMsg = 'Enter a 6-character code.');
-                          return;
-                        }
-                        setState(() {
-                          busy = true;
-                          errorMsg = null;
-                        });
-                        final res = await ref
-                            .read(matchmakingServiceProvider)
-                            .joinPrivateRoom(code);
-                        if (!dialogCtx.mounted) return;
-                        if (res.status == MatchmakingStatus.found &&
-                            res.sessionId != null) {
-                          Navigator.pop(dialogCtx);
-                          if (context.mounted) {
-                            context.push(Routes.gameWithId(res.sessionId!));
+                const SizedBox(height: 10),
+                OutlinedButton(
+                  onPressed: busy
+                      ? null
+                      : () async {
+                          final code = codeController.text.trim().toUpperCase();
+                          if (code.length != 6) {
+                            setState(() => errorMsg = 'Enter a 6-character code.');
+                            return;
                           }
-                        } else {
                           setState(() {
-                            busy = false;
-                            errorMsg = res.errorMessage ?? 'Unable to join room.';
+                            busy = true;
+                            errorMsg = null;
                           });
-                        }
-                      },
-                child: const Text('JOIN TABLE'),
-              ),
-              if (errorMsg != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  errorMsg!,
-                  style: const TextStyle(color: PukHukTheme.danger, fontSize: 12),
+                          final res = await ref
+                              .read(matchmakingServiceProvider)
+                              .joinPrivateRoom(code);
+                          if (!dialogCtx.mounted) return;
+                          if (res.status == MatchmakingStatus.found &&
+                              res.sessionId != null) {
+                            handleRoomJoined(res.sessionId!);
+                          } else {
+                            setState(() {
+                              busy = false;
+                              errorMsg = res.errorMessage ?? 'Unable to join room.';
+                            });
+                          }
+                        },
+                  child: const Text('JOIN TABLE'),
                 ),
+                if (errorMsg != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    errorMsg!,
+                    style: const TextStyle(color: PukHukTheme.danger, fontSize: 12),
+                  ),
+                ],
               ],
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogCtx),
-              child: const Text('CLOSE'),
             ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogCtx),
+                child: const Text('CLOSE'),
+              ),
+            ],
+          );
+        },
       ),
     );
+    await detachRoomChannel();
     codeController.dispose();
   }
 

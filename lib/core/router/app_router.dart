@@ -13,6 +13,7 @@ import '../../features/leaderboard/screens/leaderboard_screen.dart';
 import '../../features/matchmaking/screens/matchmaking_screen.dart';
 import '../../features/game/screens/match_history_screen.dart';
 import '../providers/auth_provider.dart';
+import '../supabase_config.dart';
 
 part 'app_router.g.dart';
 
@@ -44,9 +45,10 @@ GoRouter appRouter(Ref ref) {
     initialLocation: Routes.lobby,
     debugLogDiagnostics: true,
     redirect: (context, state) {
-      final isLoggedIn = authState.value != null ||
-          (!authState.hasValue &&
-              Supabase.instance.client.auth.currentSession != null);
+      final hasSupabaseFallback = !SupabaseConfig.isMockMode &&
+          !authState.hasValue &&
+          Supabase.instance.client.auth.currentSession != null;
+      final isLoggedIn = authState.value != null || hasSupabaseFallback;
       final isOnAuthRoute = state.fullPath?.startsWith('/auth') ?? false;
 
       if (!isLoggedIn && !isOnAuthRoute) return Routes.login;

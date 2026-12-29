@@ -28,7 +28,7 @@ void main() {
     test('scores 0 behind foul line, before zone 1, or off far edge', () {
       expect(CancellationScoring.pointsForY(yAtFraction(0.30)), 0);
       expect(CancellationScoring.pointsForY(yAtFraction(0.65)), 0);
-      expect(CancellationScoring.pointsForY(-0.01), 0); // beyond 3.66m
+      expect(CancellationScoring.pointsForY(-0.06), 0); // fully beyond far lip (-0.055)
       expect(CancellationScoring.pointsForY(double.nan), 0);
       expect(CancellationScoring.pointsForY(double.infinity), 0);
     });
@@ -40,9 +40,37 @@ void main() {
       expect(CancellationScoring.pointsForY(yAtFraction(0.99)), 4);
       expect(CancellationScoring.pointsForY(0.0), 4);
     });
+
+    test('awards hanger points for overhanging pucks and rejects fully fallen pucks', () {
+      // Puck radius is 0.055m: y = -0.02 still overhangs the lane (0.035m overlap).
+      expect(CancellationScoring.isWithinFarEdge(-0.02), isTrue);
+      expect(CancellationScoring.pointsForY(-0.02), 4);
+      expect(CancellationScoring.pointsForY(-0.055), 4);
+
+      // Center past -0.055m means the entire puck cleared the lip.
+      expect(CancellationScoring.isWithinFarEdge(-0.06), isFalse);
+      expect(CancellationScoring.pointsForY(-0.06), 0);
+    });
   });
 
   group('CancellationScoring.evaluateRound', () {
+    test('counts settled overhanging hanger ahead of opponent pucks', () {
+      final res = CancellationScoring.evaluateRound(
+        pucks: [
+          puck('hanger', p1, -0.02), // 4-pt hanger overhanging lip
+          puck('opp', p2, yAtFraction(0.90)),
+          puck('fallen', p1, -0.06), // cleared lip completely -> 0
+        ],
+        currentScores: {p1: 0, p2: 0},
+        player1Id: p1,
+        player2Id: p2,
+      );
+
+      expect(res.roundWinnerId, p1);
+      expect(res.pointsAwarded, 4);
+      expect(res.scoringPucks.map((p) => p.puckId), ['hanger']);
+    });
+
     test('only furthest player scores pucks ahead of opponent best puck', () {
       final pucks = [
         puck('p1-1', p1, yAtFraction(0.99)), // 4 (hanger) - scores

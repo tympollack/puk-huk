@@ -149,7 +149,7 @@ Future<List<LeaderboardEntry>> globalLeaderboard(Ref ref) async {
   return ref.read(leaderboardServiceProvider).getGlobalTop();
 }
 
-@Riverpod(keepAlive: true)
+@riverpod
 Future<List<LeaderboardEntry>> globalSpeedLeaderboard(Ref ref) async {
   return ref.read(leaderboardServiceProvider).getTopSpeed();
 }

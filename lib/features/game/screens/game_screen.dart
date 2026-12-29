@@ -73,6 +73,11 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                   speedThisGame: speed,
                   distanceThisGame: distance,
                 )
+                .then((_) {
+                  if (mounted) {
+                    ref.invalidate(globalSpeedLeaderboardProvider);
+                  }
+                })
                 .catchError((_) {}),
           );
         }
@@ -164,7 +169,6 @@ class _GameScreenState extends ConsumerState<GameScreen> {
 
         // 3. Spawn puck if it is now a local turn (player or bot)
         final isMyTurn = state.currentTurnPlayerId == player.uid;
-        final wasMyTurn = prev?.value?.currentTurnPlayerId == player.uid;
         final isBotTurn = state.currentTurnPlayerId == pukhukBotId;
         final wasBotTurn = prev?.value?.currentTurnPlayerId == pukhukBotId;
         
@@ -195,6 +199,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                   ownerId: player.uid,
                   color: PukHukTheme.primary, // Local player color
                   puckId: const Uuid().v4(),
+                  puckSkin: PukHukBoardSkins.puckById(player.equippedPuckSkin),
                 );
               }
             });
@@ -409,16 +414,23 @@ class _GameScreenState extends ConsumerState<GameScreen> {
         }
       } else {
         // Spawn a new puck that arrived from the state (e.g. opponent threw it)
+        final localPlayer = ref.read(currentPlayerProvider).value;
+        final isLocalPuck = pState.ownerId == localPlayer?.uid;
         final newPuck = PuckComponent(
           puckId: pState.puckId,
           ownerId: pState.ownerId,
-          color: pState.ownerId == pukhukBotId ? PukHukTheme.secondary : (pState.ownerId == ref.read(currentPlayerProvider).value?.uid ? PukHukTheme.primary : PukHukTheme.secondary),
+          color: pState.ownerId == pukhukBotId
+              ? PukHukTheme.secondary
+              : (isLocalPuck ? PukHukTheme.primary : PukHukTheme.secondary),
           radius: PukHukGame.puckRadius,
           friction: PukHukGame.puckFriction,
           restitution: PukHukGame.puckRestitution,
           linearDampingValue: PukHukGame.linearDamping,
           position: Vector2(pState.x, pState.y),
           status: pState.status,
+          puckSkin: isLocalPuck
+              ? PukHukBoardSkins.puckById(localPlayer?.equippedPuckSkin)
+              : null,
         );
         _game.world.add(newPuck);
       }
@@ -485,6 +497,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     final loserId = winnerId == player.uid ? opponentId : player.uid;
 
     final matchmaking = ref.read(matchmakingServiceProvider);
+    String resolvedMatchId = widget.sessionId;
     try {
       if (opponentId == pukhukBotId) {
         await matchmaking.resolveUnrankedMatch(
@@ -516,6 +529,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
             targetMatchId = sessionRow['match_id'] as String;
           }
         } catch (_) {}
+        resolvedMatchId = targetMatchId;
 
         await matchmaking.resolveMatch(
           matchId: targetMatchId,
@@ -532,10 +546,10 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     } catch (e) {
       print('Could not resolve match record: $e');
     } finally {
-      // Non-blocking Hub bounty attestation
+      // Non-blocking Hub bounty attestation using authoritative archive match ID
       unawaited(
         _bountyBridge.attestMatchCompleted(
-          matchId: widget.sessionId,
+          matchId: resolvedMatchId,
           userId: player.uid,
           userScore: myScore,
           opponentScore: oppScore,
@@ -546,6 +560,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       try {
         container.invalidate(currentPlayerProvider);
         container.invalidate(globalLeaderboardProvider);
+        container.invalidate(globalSpeedLeaderboardProvider);
       } catch (_) {}
     }
   }

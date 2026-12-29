@@ -16,10 +16,38 @@ class HubBountyBridge {
   HubBountyBridge({
     http.Client? httpClient,
     String? endpointUrl,
+    Uri? currentUri,
   })  : _httpClient = httpClient,
         _endpointUrl = endpointUrl ??
             SupabaseConfig.hubBountyAttestUrl ??
-            'https://hub-stag.sunshade.icu/api/v1/bounties/attest';
+            defaultEndpointFor(currentUri ?? Uri.base);
+
+  /// Mirrors `SsoAuthHelper.hubLoginUriFor` environment routing so production
+  /// bearer tokens are never sent to staging endpoints.
+  static String defaultEndpointFor(Uri currentUri) {
+    final host = currentUri.host.toLowerCase();
+    final isStaging = host.contains('-stag') ||
+        host.contains('staging') ||
+        host.endsWith('.vercel.app') ||
+        host == 'localhost' ||
+        host == '127.0.0.1' ||
+        host == '::1' ||
+        host.isEmpty;
+    final base = isStaging
+        ? 'https://hub-stag.sunshade.icu'
+        : 'https://hub.sunshade.icu';
+    return '$base/api/v1/bounties/attest';
+  }
+
+  /// Permits HTTPS everywhere and HTTP strictly on loopback developer hosts.
+  static bool isSecureEndpoint(Uri uri) {
+    if (uri.scheme == 'https' && uri.host.isNotEmpty) return true;
+    if (uri.scheme == 'http') {
+      final host = uri.host.toLowerCase();
+      return host == 'localhost' || host == '127.0.0.1' || host == '::1';
+    }
+    return false;
+  }
 
   /// Deterministic idempotency key preventing duplicate bounty payouts.
   static String idempotencyKeyForMatch({
@@ -40,7 +68,10 @@ class HubBountyBridge {
     Duration timeout = const Duration(seconds: 5),
   }) async {
     final uri = Uri.tryParse(_endpointUrl);
-    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+    if (uri == null || !isSecureEndpoint(uri)) {
+      debugPrint(
+        '[HubBountyBridge] Refusing insecure or invalid attestation URL: $_endpointUrl',
+      );
       return false;
     }
 
