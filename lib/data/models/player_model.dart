@@ -34,8 +34,12 @@ abstract class PlayerModel with _$PlayerModel {
 
     // ── Shuffleboard Performance Stats ───────────────────────────────────
     @Default(0.0) double highestPuckSpeed,
+    double? lowestPuckSpeed,
     @Default(0.0) double longestPuckDistance,
+    double? lowestPuckDistance,
     @Default(0) int totalPucksThrown,
+    @Default('classic') String equippedPuckSkin,
+    @Default('classic_maple') String equippedTableSkin,
 
     // ── Social / Meta ────────────────────────────────────────────────────
     @Default([]) List<String> achievements,
@@ -62,9 +66,15 @@ abstract class PlayerModel with _$PlayerModel {
       bestWinStreak: row['best_win_streak'] as int? ?? 0,
       highestPuckSpeed:
           (row['highest_puck_speed'] as num?)?.toDouble() ?? 0.0,
+      lowestPuckSpeed:
+          (row['lowest_puck_speed'] as num?)?.toDouble(),
       longestPuckDistance:
           (row['longest_puck_distance'] as num?)?.toDouble() ?? 0.0,
+      lowestPuckDistance:
+          (row['lowest_puck_distance'] as num?)?.toDouble(),
       totalPucksThrown: row['total_pucks_thrown'] as int? ?? 0,
+      equippedPuckSkin: row['equipped_puck_skin'] as String? ?? 'classic',
+      equippedTableSkin: row['equipped_table_skin'] as String? ?? 'classic_maple',
       achievements:
           (row['achievements'] as List?)?.cast<String>() ?? const [],
       isOnline: row['is_online'] as bool? ?? false,
@@ -110,6 +120,7 @@ abstract class LeaderboardEntry with _$LeaderboardEntry {
     required int wins,
     required String tier,
     @Default(0) int rank,
+    @Default(0.0) double highestPuckSpeed,
   }) = _LeaderboardEntry;
 
   factory LeaderboardEntry.fromJson(Map<String, dynamic> json) =>
@@ -122,6 +133,8 @@ abstract class LeaderboardEntry with _$LeaderboardEntry {
       elo: row['elo'] as int? ?? 1000,
       wins: row['wins'] as int? ?? 0,
       tier: row['tier'] as String? ?? 'bronze',
+      highestPuckSpeed:
+          (row['highest_puck_speed'] as num?)?.toDouble() ?? 0.0,
     );
   }
 }

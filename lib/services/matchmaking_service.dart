@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
@@ -214,6 +215,49 @@ class MatchmakingService {
     );
 
     return controller.stream;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Private 6-Character Invite Rooms
+  // ─────────────────────────────────────────────────────────────────────────
+  static String generateRoomCode() {
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    final rng = Random.secure();
+    return List.generate(6, (_) => alphabet[rng.nextInt(alphabet.length)]).join();
+  }
+
+  Future<String> createPrivateRoom({String? code}) async {
+    final roomCode = (code ?? generateRoomCode()).trim().toUpperCase();
+    final res = await _supabase.rpc('pukhuk_create_private_room', params: {
+      'p_code': roomCode,
+    });
+    if (res is Map<String, dynamic> && res['code'] is String) {
+      return res['code'] as String;
+    }
+    return roomCode;
+  }
+
+  Future<MatchmakingState> joinPrivateRoom(String code) async {
+    final roomCode = code.trim().toUpperCase();
+    try {
+      final res = await _supabase.rpc('pukhuk_join_private_room', params: {
+        'p_code': roomCode,
+      });
+      final map = res is Map<String, dynamic>
+          ? res
+          : Map<String, dynamic>.from(res as Map);
+      return MatchmakingState(
+        status: MatchmakingStatus.found,
+        matchId: map['match_id'] as String?,
+        sessionId: map['session_id'] as String?,
+        opponentId: map['host_id'] as String?,
+      );
+    } catch (e) {
+      return MatchmakingState(
+        status: MatchmakingStatus.error,
+        errorMessage: e.toString(),
+      );
+    }
   }
 
   // ─────────────────────────────────────────────────────────────────────────

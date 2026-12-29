@@ -157,6 +157,29 @@ class RealtimeSyncService {
     });
   }
 
+  /// Returns true when [next] carries a fresh opponent `lastAction` that has
+  /// not yet been replayed by the local client ("Movie" phase before the
+  /// "Photograph" coordinate snap).
+  static bool shouldReplayOpponentAction({
+    required GameSessionState? previous,
+    required GameSessionState next,
+    required String localPlayerId,
+  }) {
+    final action = next.lastAction;
+    if (action == null) return false;
+    if (action.playerId == localPlayerId) return false;
+    if (action.force <= 0 &&
+        action.vectorX == 0 &&
+        action.vectorY == 0) {
+      return false;
+    }
+    if (previous == null) return false;
+    final prevAction = previous.lastAction;
+    if (prevAction == null) return true;
+    return prevAction.timestamp != action.timestamp ||
+        prevAction.playerId != action.playerId;
+  }
+
   Future<void> submitTurn({
     required String matchId,
     required String playerId,

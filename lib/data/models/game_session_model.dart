@@ -39,6 +39,8 @@ abstract class ActionModel with _$ActionModel {
 
 @freezed
 abstract class GameSessionState with _$GameSessionState {
+  // ignore: invalid_annotation_target
+  @JsonSerializable(explicitToJson: true)
   const factory GameSessionState({
     required String status, // 'active', 'paused', 'completed'
     @JsonKey(name: 'theme_id') @Default('cyberpunk') String themeId,
