@@ -12,11 +12,15 @@ import '../../../core/providers/auth_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/theme/puk_huk_theme.dart';
 import '../../../data/models/game_session_model.dart';
+import '../../../engine/cancellation_scoring.dart';
+import '../../../game/vfx/round_confetti_overlay.dart';
+import '../../../services/hub_bounty_bridge.dart';
 import '../../../services/leaderboard_service.dart';
+import '../../../services/pukhuk_audio_controller.dart';
 import '../../../services/realtime_sync_service.dart';
 import '../../../services/matchmaking_service.dart';
 import '../../../services/player_repository.dart';
-import '../engine/board_boundary_component.dart';
+import '../../../theme/pukhuk_board_skins.dart';
 import '../engine/aim_indicator_component.dart';
 import '../engine/puck_component.dart';
 import '../engine/puk_huk_game.dart';
@@ -44,12 +48,35 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   StreamSubscription? _presenceSub;
   Timer? _turnTimer;
   bool _gameOverDialogShown = false;
+  int _confettiTriggerCount = 0;
+  final HubBountyBridge _bountyBridge = HubBountyBridge();
 
   @override
   void initState() {
     super.initState();
+    final initialSkinId = ref.read(currentPlayerProvider).value?.equippedTableSkin;
     _game = PukHukGame(
+      boardSkin: PukHukBoardSkins.byId(initialSkinId),
       onPuckSettled: _handlePuckSettled,
+      onThrowComplete: (speed, distance) {
+        if (!mounted) return;
+        ref
+            .read(sessionShotTelemetryProvider(widget.sessionId).notifier)
+            .recordThrow(speed: speed, distance: distance);
+        final player = ref.read(currentPlayerProvider).value;
+        if (player != null && speed > 0 && distance > 0) {
+          unawaited(
+            ref
+                .read(playerRepositoryProvider)
+                .maybeUpdatePersonalBests(
+                  authUid: player.uid,
+                  speedThisGame: speed,
+                  distanceThisGame: distance,
+                )
+                .catchError((_) {}),
+          );
+        }
+      },
       onPuckLaunched: () {
         // Suspend the turn deadline while the puck is in motion
         _turnTimer?.cancel();
@@ -410,40 +437,25 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     required String lastTurnPlayerId,
     required String opponentId,
   }) {
-    final newScores = Map<String, int>.from(currentScores);
-    final validPucks = pucks
-        .where((p) => p.status != 'knocked_off')
-        .toList()
-      ..sort((a, b) => a.y.compareTo(b.y));
+    final result = CancellationScoring.evaluateRound(
+      pucks: pucks,
+      currentScores: currentScores,
+      player1Id: lastTurnPlayerId,
+      player2Id: opponentId,
+      boardLength: PukHukGame.boardLength,
+    );
 
-    if (validPucks.isNotEmpty) {
-      final winningPuck = validPucks.first;
-      final roundWinnerId = winningPuck.ownerId;
-
-      final bestOpponentPuck = validPucks.where((p) => p.ownerId != roundWinnerId).firstOrNull;
-      final cutoffY = bestOpponentPuck?.y ?? PukHukGame.boardLength;
-
-      int roundScore = 0;
-      for (final p in validPucks.where((p) => p.ownerId == roundWinnerId)) {
-        if (p.y < cutoffY) {
-          final zone = BoardBoundaryComponent.zoneForPosition(p.y, PukHukGame.boardLength);
-          roundScore += ScoringZones.pointsForZone(zone, isHanger: zone == -1);
-        }
+    if (result.pointsAwarded > 0) {
+      unawaited(PukHukAudioController.instance.playScoreCheer(result.pointsAwarded));
+      if (result.pointsAwarded >= 3 && mounted) {
+        setState(() => _confettiTriggerCount++);
       }
-
-      newScores[roundWinnerId] = (newScores[roundWinnerId] ?? 0) + roundScore;
     }
 
-    // Shuffleboard regulation victory target is 15 points
-    const winningScore = 15;
-    final p1Score = newScores[lastTurnPlayerId] ?? 0;
-    final p2Score = newScores[opponentId] ?? 0;
-    final isCompleted = p1Score >= winningScore || p2Score >= winningScore;
-
-    if (isCompleted) {
-      final winnerId = p1Score >= p2Score ? lastTurnPlayerId : opponentId;
+    if (result.isMatchComplete) {
+      final winnerId = result.matchWinnerId ?? lastTurnPlayerId;
       return (
-        scores: newScores,
+        scores: result.updatedScores,
         boardState: pucks,
         nextTurnNumber: 8,
         nextTurnPlayerId: winnerId,
@@ -452,7 +464,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     }
 
     return (
-      scores: newScores,
+      scores: result.updatedScores,
       boardState: <PuckStateModel>[],
       nextTurnNumber: 1,
       nextTurnPlayerId: lastTurnPlayerId,
@@ -520,6 +532,17 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     } catch (e) {
       print('Could not resolve match record: $e');
     } finally {
+      // Non-blocking Hub bounty attestation
+      unawaited(
+        _bountyBridge.attestMatchCompleted(
+          matchId: widget.sessionId,
+          userId: player.uid,
+          userScore: myScore,
+          opponentScore: oppScore,
+          isRanked: opponentId != pukhukBotId,
+          accessToken: Supabase.instance.client.auth.currentSession?.accessToken,
+        ),
+      );
       try {
         container.invalidate(currentPlayerProvider);
         container.invalidate(globalLeaderboardProvider);
@@ -743,6 +766,13 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                     }
                   ),
                 ),
+              ),
+            ),
+
+            // ── Celebratory Confetti Overlay (reduced-motion aware) ──────
+            Positioned.fill(
+              child: RoundConfettiOverlay(
+                triggerCount: _confettiTriggerCount,
               ),
             ),
 
