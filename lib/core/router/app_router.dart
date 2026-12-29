@@ -9,6 +9,7 @@ import '../../features/lobby/screens/lobby_screen.dart';
 import '../../features/game/screens/game_screen.dart';
 import '../../features/profile/screens/profile_screen.dart';
 import '../../features/achievements/screens/achievements_screen.dart';
+import '../../features/leaderboard/screens/leaderboard_screen.dart';
 import '../../features/matchmaking/screens/matchmaking_screen.dart';
 import '../../features/game/screens/match_history_screen.dart';
 import '../providers/auth_provider.dart';
@@ -24,6 +25,7 @@ abstract class Routes {
   static const lobby = '/lobby';
   static const profile = '/profile';
   static const achievements = '/achievements';
+  static const leaderboard = '/leaderboard';
   static const matchmaking = '/matchmaking';
   static const matchHistory = '/match_history';
   static const game = '/game/:sessionId';
@@ -93,6 +95,12 @@ GoRouter appRouter(Ref ref) {
             name: 'achievements',
             pageBuilder: (ctx, state) =>
                 _buildPage(state, const AchievementsScreen()),
+          ),
+          GoRoute(
+            path: Routes.leaderboard,
+            name: 'leaderboard',
+            pageBuilder: (ctx, state) =>
+                _buildPage(state, const LeaderboardScreen()),
           ),
           GoRoute(
             path: Routes.matchmaking,
