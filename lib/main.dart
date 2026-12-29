@@ -23,7 +23,11 @@ Future<void> main() async {
     systemNavigationBarColor: PukHukTheme.surface,
   ));
 
-  await dotenv.load(fileName: '.env');
+  try {
+    await dotenv.load(fileName: '.env');
+  } catch (e) {
+    debugPrint('[Main] .env load skipped: $e');
+  }
 
   final startupAuth = SsoAuthHelper.prepareStartupAuth();
 
