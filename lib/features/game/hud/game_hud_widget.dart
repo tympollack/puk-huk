@@ -8,7 +8,10 @@ import '../../../core/theme/puk_huk_theme.dart';
 import '../../../data/models/game_session_model.dart';
 import '../../../core/providers/auth_provider.dart';
 import '../../../services/asset_registry_service.dart';
+import '../../../services/pukhuk_audio_controller.dart';
 import '../../../services/realtime_sync_service.dart';
+import '../../../widgets/hud/audio_mute_button.dart';
+import '../../../widgets/hud/gameplay_hud_overlay.dart';
 import '../providers/game_providers.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -45,7 +48,7 @@ class GameHudWidget extends ConsumerWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 // Main overlay — positions all HUD panels
 // ─────────────────────────────────────────────────────────────────────────────
-class _HudOverlay extends StatelessWidget {
+class _HudOverlay extends ConsumerWidget {
   final String sessionId;
   final GameSessionState session;
   final String localPlayerId;
@@ -62,13 +65,34 @@ class _HudOverlay extends StatelessWidget {
       );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final myScore = session.scores[localPlayerId] ?? 0;
     final oppScore = session.scores[_oppId] ?? 0;
     final isMyTurn = session.currentTurnPlayerId == localPlayerId;
+    final shotTelemetry = ref.watch(sessionShotTelemetryProvider(sessionId));
+    final pucksRemaining = (8 - session.boardState.length).clamp(0, 8);
+    final leadingZone = _leadingZoneFor(session);
 
     return Stack(
       children: [
+        // ── Top Non-Occluding Telemetry Overlay ──────────────────────
+        Positioned(
+          top: 8,
+          left: 58,
+          right: 8,
+          child: GameplayHudOverlay(
+            myScore: myScore,
+            oppScore: oppScore,
+            activeTurnPoints: leadingZone,
+            leadingZone: leadingZone,
+            pucksRemaining: pucksRemaining,
+            telemetry: shotTelemetry,
+            trailingAction: AudioMuteButton(
+              controller: PukHukAudioController.instance,
+            ),
+          ),
+        ),
+
         // ── Bottom Dashboard (Kenney Space UI Telemetry & Turn) ─────────
         Positioned(
           bottom: 0,
@@ -106,6 +130,18 @@ class _HudOverlay extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  static int _leadingZoneFor(GameSessionState session) {
+    final valid = session.boardState.where((p) => p.status != 'knocked_off').toList();
+    if (valid.isEmpty) return 0;
+    valid.sort((a, b) => a.y.compareTo(b.y));
+    final fraction = (3.66 - valid.first.y) / 3.66;
+    if (fraction >= 0.98) return 4;
+    if (fraction >= 0.88) return 3;
+    if (fraction >= 0.77) return 2;
+    if (fraction >= 0.66) return 1;
+    return 0;
   }
 }
 
