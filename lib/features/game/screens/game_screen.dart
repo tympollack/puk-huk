@@ -498,6 +498,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
 
     final matchmaking = ref.read(matchmakingServiceProvider);
     String resolvedMatchId = widget.sessionId;
+    bool isRankedMatch = false;
     try {
       if (opponentId == pukhukBotId) {
         await matchmaking.resolveUnrankedMatch(
@@ -516,32 +517,54 @@ class _GameScreenState extends ConsumerState<GameScreen> {
         final oppElo = oppPlayer?.elo ?? 1200;
         final oppGames = oppPlayer?.totalGames ?? 0;
 
-        // Fetch authoritative match_id from game_sessions table
+        // Fetch authoritative match_id and match_type from game_sessions table;
+        // fail closed to unranked unless the server explicitly marks it 'ranked'.
         String targetMatchId = widget.sessionId;
+        String matchType = finalState.matchType ?? 'unranked';
         try {
           final sessionRow = await Supabase.instance.client
               .schema('pukhuk')
               .from('game_sessions')
-              .select('match_id')
+              .select('match_id, state')
               .eq('id', widget.sessionId)
               .maybeSingle();
           if (sessionRow != null && sessionRow['match_id'] != null) {
             targetMatchId = sessionRow['match_id'] as String;
           }
+          final stateMap = sessionRow?['state'];
+          if (stateMap is Map && stateMap['match_type'] is String) {
+            matchType = stateMap['match_type'] as String;
+          }
         } catch (_) {}
         resolvedMatchId = targetMatchId;
 
-        await matchmaking.resolveMatch(
-          matchId: targetMatchId,
-          winnerId: winnerId,
-          loserId: loserId,
-          winnerElo: winnerId == player.uid ? player.elo : oppElo,
-          loserElo: loserId == player.uid ? player.elo : oppElo,
-          winnerGamesPlayed: winnerId == player.uid ? player.totalGames : oppGames,
-          loserGamesPlayed: loserId == player.uid ? player.totalGames : oppGames,
-          winnerScore: finalState.scores[winnerId] ?? 0,
-          loserScore: finalState.scores[loserId] ?? 0,
-        );
+        if (matchType == 'ranked') {
+          isRankedMatch = true;
+          await matchmaking.resolveMatch(
+            matchId: targetMatchId,
+            winnerId: winnerId,
+            loserId: loserId,
+            winnerElo: winnerId == player.uid ? player.elo : oppElo,
+            loserElo: loserId == player.uid ? player.elo : oppElo,
+            winnerGamesPlayed: winnerId == player.uid ? player.totalGames : oppGames,
+            loserGamesPlayed: loserId == player.uid ? player.totalGames : oppGames,
+            winnerScore: finalState.scores[winnerId] ?? 0,
+            loserScore: finalState.scores[loserId] ?? 0,
+          );
+        } else {
+          isRankedMatch = false;
+          await matchmaking.resolveUnrankedMatch(
+            matchId: targetMatchId,
+            winnerId: winnerId,
+            loserId: loserId,
+            winnerElo: winnerId == player.uid ? player.elo : oppElo,
+            loserElo: loserId == player.uid ? player.elo : oppElo,
+            winnerGamesPlayed: winnerId == player.uid ? player.totalGames : oppGames,
+            loserGamesPlayed: loserId == player.uid ? player.totalGames : oppGames,
+            winnerScore: finalState.scores[winnerId] ?? 0,
+            loserScore: finalState.scores[loserId] ?? 0,
+          );
+        }
       }
     } catch (e) {
       print('Could not resolve match record: $e');
@@ -553,7 +576,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
           userId: player.uid,
           userScore: myScore,
           opponentScore: oppScore,
-          isRanked: opponentId != pukhukBotId,
+          isRanked: isRankedMatch,
           accessToken: Supabase.instance.client.auth.currentSession?.accessToken,
         ),
       );

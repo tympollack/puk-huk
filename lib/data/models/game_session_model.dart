@@ -43,6 +43,7 @@ abstract class GameSessionState with _$GameSessionState {
   @JsonSerializable(explicitToJson: true)
   const factory GameSessionState({
     required String status, // 'active', 'paused', 'completed'
+    @JsonKey(name: 'match_type') String? matchType, // 'ranked', 'private', 'unranked'
     @JsonKey(name: 'theme_id') @Default('cyberpunk') String themeId,
     @JsonKey(name: 'turn_number') required int turnNumber,
     @JsonKey(name: 'current_turn_player_id') required String currentTurnPlayerId,
