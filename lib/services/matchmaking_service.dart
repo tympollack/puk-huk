@@ -246,6 +246,12 @@ class MatchmakingService {
       final map = res is Map<String, dynamic>
           ? res
           : Map<String, dynamic>.from(res as Map);
+      if (map['status'] != 'active' || map['session_id'] == null) {
+        return MatchmakingState(
+          status: MatchmakingStatus.error,
+          errorMessage: (map['error'] as String?) ?? 'Private room unavailable.',
+        );
+      }
       return MatchmakingState(
         status: MatchmakingStatus.found,
         matchId: map['match_id'] as String?,
