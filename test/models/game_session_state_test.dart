@@ -78,6 +78,25 @@ void main() {
       expect(restored.lastAction, isNull);
       expect(restored.boardState, isEmpty);
       expect(restored.themeId, 'cyberpunk');
+      expect(restored.matchType, isNull);
+    });
+
+    test('preserves match_type across copyWith and JSON round-trip', () {
+      final started = GameSessionState.fromJson({
+        'status': 'active',
+        'match_type': 'private',
+        'turn_number': 1,
+        'current_turn_player_id': 'host',
+        'scores': {'host': 0, 'guest': 0},
+        'board_state': [],
+      });
+
+      final completed = started.copyWith(status: 'completed', turnNumber: 8);
+      final encoded = jsonDecode(jsonEncode(completed.toJson())) as Map<String, dynamic>;
+      final restored = GameSessionState.fromJson(encoded);
+
+      expect(encoded['match_type'], 'private');
+      expect(restored.matchType, 'private');
     });
   });
 }
