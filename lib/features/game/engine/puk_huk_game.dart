@@ -4,7 +4,9 @@ import 'package:flame/events.dart';
 import 'package:flame_forge2d/flame_forge2d.dart';
 import 'package:flutter/material.dart';
 
+import '../../../engine/cancellation_scoring.dart';
 import '../../../services/asset_registry_service.dart';
+import '../../../theme/pukhuk_board_skins.dart';
 import 'puck_component.dart';
 import 'board_boundary_component.dart';
 import 'aim_indicator_component.dart';
@@ -25,10 +27,10 @@ import 'particle_emitter_component.dart';
 class PukHukGame extends Forge2DGame with PanDetector {
   // Regulation shuffleboard dimensions (metres)
   static const double boardWidth = 0.56;
-  static const double boardLength = 3.66; // standard length (12ft) in meters
+  static const double boardLength = CancellationScoring.defaultBoardLength; // 3.66m (12ft)
 
   // Physics tuning
-  static const double puckRadius = 0.055;       // Increased size for better visibility
+  static const double puckRadius = CancellationScoring.defaultPuckRadius; // 0.055m
   static const double puckFriction = 0.15;
   static const double puckRestitution = 0.35;   // bounce off rails
   static const double linearDamping = 0.45;     // simulates wax-strip friction
@@ -39,6 +41,7 @@ class PukHukGame extends Forge2DGame with PanDetector {
   final void Function(double velocity, double angle, double spin, bool isAiming)? onTelemetryUpdate;
   final VoidCallback? onPuckLaunched;
   final AssetRegistryService _assetRegistry;
+  PukHukBoardSkin _boardSkin;
 
   PukHukGame({
     this.onPuckSettled,
@@ -46,8 +49,16 @@ class PukHukGame extends Forge2DGame with PanDetector {
     this.onTelemetryUpdate,
     this.onPuckLaunched,
     AssetRegistryService? assetRegistry,
+    PukHukBoardSkin? boardSkin,
   })  : _assetRegistry = assetRegistry ?? AssetRegistryService.instance,
+        _boardSkin = boardSkin ?? PukHukBoardSkins.classicMaple,
         super(gravity: Vector2.zero()); // top-down view — no gravity
+
+  /// Switches the visual board skin immediately with zero physics side effects.
+  void setBoardSkin(PukHukBoardSkin skin) {
+    _boardSkin = skin;
+    _boardBoundary?.setSkin(skin);
+  }
 
   PuckComponent? _activePuck;
   PuckComponent? get activePuck => _activePuck;
@@ -81,6 +92,7 @@ class PukHukGame extends Forge2DGame with PanDetector {
       length: boardLength,
       width: boardWidth,
       assetRegistry: _assetRegistry,
+      skin: _boardSkin,
     );
     _boardBoundary = board;
     world.add(board);
@@ -96,6 +108,7 @@ class PukHukGame extends Forge2DGame with PanDetector {
     required String ownerId,
     required Color color,
     required String puckId,
+    PukHukPuckSkin? puckSkin,
   }) {
     if (_isDisposed || _activePuck != null) return null;
 
@@ -109,6 +122,7 @@ class PukHukGame extends Forge2DGame with PanDetector {
       linearDampingValue: linearDamping,
       position: Vector2(boardWidth / 2, boardLength - 0.25), // launch zone at bottom
       assetRegistry: _assetRegistry,
+      puckSkin: puckSkin,
     );
     world.add(puck);
     _activePuck = puck;

@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:riverpod_annotation/riverpod_annotation.dart';
 
 import '../../../data/models/game_session_model.dart';
+import '../../../models/shot_telemetry.dart';
 import '../../../services/realtime_sync_service.dart';
 
 part 'game_providers.g.dart';
@@ -72,5 +73,36 @@ class Telemetry extends _$Telemetry {
 
   void reset() {
     state = const TelemetryState();
+  }
+}
+
+@riverpod
+class SessionShotTelemetry extends _$SessionShotTelemetry {
+  @override
+  ShotTelemetry build(String sessionId) => const ShotTelemetry();
+
+  void recordThrow({
+    required double speed,
+    required double distance,
+    int? pucksRemaining,
+  }) {
+    state = state.recordThrow(
+      speed: speed,
+      distance: distance,
+      pucksRemaining: pucksRemaining,
+    );
+  }
+
+  void syncPucksRemaining(int remaining) {
+    state = ShotTelemetry(
+      highestSpeed: state.highestSpeed,
+      lowestSpeed: state.lowestSpeed,
+      highestDistance: state.highestDistance,
+      lowestDistance: state.lowestDistance,
+      lastSpeed: state.lastSpeed,
+      lastDistance: state.lastDistance,
+      shotsRecorded: state.shotsRecorded,
+      pucksRemainingInRound: remaining.clamp(0, 8),
+    );
   }
 }

@@ -97,16 +97,32 @@ class PlayerRepository {
           .update({...updates, 'updated_at': DateTime.now().toIso8601String()})
           .eq('auth_uid', authUid);
 
-  // ── Update personal bests via server-side RPC (uses greatest()) ──────────
+  // ── Update personal bests via server-side RPC (uses greatest()/least()) ──
   Future<void> maybeUpdatePersonalBests({
     required String authUid,
     required double speedThisGame,
     required double distanceThisGame,
+  }) {
+    final safeSpeed =
+        (speedThisGame.isFinite && speedThisGame >= 0) ? speedThisGame : 0.0;
+    final safeDistance = (distanceThisGame.isFinite && distanceThisGame >= 0)
+        ? distanceThisGame
+        : 0.0;
+    return _supabase.rpc('pukhuk_update_personal_bests', params: {
+      'p_auth_uid': authUid,
+      'p_speed': safeSpeed,
+      'p_distance': safeDistance,
+    });
+  }
+
+  // ── Persist cosmetic puck/table skins via safe server-side RPC ──────────
+  Future<void> setEquippedSkins({
+    required String puckSkin,
+    required String tableSkin,
   }) =>
-      _supabase.rpc('update_personal_bests', params: {
-        'p_auth_uid': authUid,
-        'p_speed': speedThisGame,
-        'p_distance': distanceThisGame,
+      _supabase.rpc('pukhuk_set_equipped_skins', params: {
+        'p_puck_skin': puckSkin,
+        'p_table_skin': tableSkin,
       });
 
   // ── Match history for profile screen — most recent first ─────────────────

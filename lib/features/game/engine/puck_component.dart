@@ -6,7 +6,10 @@ import 'package:flutter/material.dart';
 
 import 'puk_huk_game.dart';
 import 'board_boundary_component.dart';
+import '../../../game/vfx/puck_shadow_and_rim.dart';
 import '../../../services/asset_registry_service.dart';
+import '../../../services/pukhuk_audio_controller.dart';
+import '../../../theme/pukhuk_board_skins.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // PuckComponent — a single shuffleboard puck with full physics simulation.
@@ -31,6 +34,7 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
   final double linearDampingValue;
   final Vector2 _spawnPosition;
   final AssetRegistryService _assetRegistry;
+  final PukHukPuckSkin _puckSkin;
   String status;
 
   PuckComponent({
@@ -44,9 +48,13 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
     required Vector2 position,
     this.status = 'active',
     AssetRegistryService? assetRegistry,
+    PukHukPuckSkin? puckSkin,
   })  : _spawnPosition = position,
         _assetRegistry = assetRegistry ?? AssetRegistryService.instance,
+        _puckSkin = puckSkin ?? PukHukBoardSkins.puckSkins.first,
         super(renderBody: false);
+
+  PukHukPuckSkin get puckSkin => _puckSkin;
 
   // ── Tracking state ──────────────────────────────────────────────────────
   double peakSpeed = 0.0;       // m/s — highest velocity reached this throw
@@ -239,6 +247,11 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
 
     if (!_isTracking) return;
 
+    // Velocity-modulated wood glide audio (safe no-op in headless tests)
+    unawaited(
+      PukHukAudioController.instance.updateGlideLoop((speed / 3.5).clamp(0.0, 1.0)),
+    );
+
     // Track peak speed
     if (speed > peakSpeed) peakSpeed = speed;
 
@@ -259,6 +272,7 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
     // Detect rest state → throw complete
     if (speed < _restThreshold && peakSpeed > 0.05) {
       _isTracking = false;
+      unawaited(PukHukAudioController.instance.updateGlideLoop(0.0));
       _onSettledCallback?.call();
       _onSettledCallback = null;
       _game?.onTelemetryUpdate?.call(0.0, 0.0, 0.0, false);
@@ -280,6 +294,13 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
             ? worldManifold.points[0]
             : body.position;
         _game?.particleEmitter?.emitSparks(contactPoint, normal, impactSpeed: normalImpactSpeed);
+        unawaited(PukHukAudioController.instance.playRailClang(normalImpactSpeed));
+      }
+    } else if (other is PuckComponent) {
+      final relativeSpeed =
+          (body.linearVelocity - other.body.linearVelocity).length;
+      if (relativeSpeed > 0.15) {
+        unawaited(PukHukAudioController.instance.playPuckCollision(relativeSpeed));
       }
     }
   }
@@ -313,11 +334,8 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
     final double thickness = radius * 2.0;
     final Offset topOffset = Offset(0, -thickness);
 
-    // 1. Base Shadow
-    final shadowPaint = Paint()
-      ..color = Colors.black.withValues(alpha: 0.6)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4);
-    canvas.drawCircle(Offset(0, radius * 0.25), radius * 0.9, shadowPaint);
+    // 1. Directional pseudo-3D drop shadow
+    PuckShadowAndRim.drawDropShadow(canvas, radius: radius);
 
     // 2. Side Walls (Stacked Cylindrical Slices)
     final wallPaint = Paint()
@@ -362,7 +380,7 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
         ..shader = ui.Gradient.radial(
           Offset(-radius * 0.2, -radius * 0.2),
           radius,
-          const [Color(0xFF5A6370), Color(0xFF0A0D12)],
+          [_puckSkin.casingLight, _puckSkin.casingDark],
         );
       canvas.drawCircle(Offset.zero, radius, casingPaint);
     }
@@ -386,12 +404,15 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
       ..maskFilter = const MaskFilter.blur(BlurStyle.solid, 1);
     canvas.drawCircle(Offset.zero, radius * 0.75, neonPaint);
 
-    // 5. Center Cap Dome
+    // 5. Center Cap Dome (uses equipped puck skin while ring stays team-colored)
     final capPaint = Paint()
       ..shader = ui.Gradient.radial(
         Offset(-radius * 0.2, -radius * 0.2),
         radius * 0.6,
-        const [Color(0xFF2C313A), Color(0xFF000000)],
+        [
+          Color.lerp(_puckSkin.casingLight, Colors.black, 0.45)!,
+          _puckSkin.casingDark,
+        ],
       );
     canvas.drawCircle(Offset.zero, radius * 0.6, capPaint);
     
@@ -477,7 +498,13 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
 
     canvas.restore(); // Restore from rotation
 
-    // 7. Glossy Resin Top Sheen
+    // 7. Rotating specular metallic rim highlight & glossy resin sheen
+    PuckShadowAndRim.drawSpecularRim(
+      canvas,
+      radius: radius,
+      bodyAngle: body.angle,
+      angularVelocity: body.angularVelocity,
+    );
     final specularPaint = Paint()
       ..shader = ui.Gradient.radial(
         Offset(-radius * 0.1, -radius * 0.2),

@@ -18,6 +18,39 @@ abstract final class SupabaseConfig {
       (dotenv.isInitialized ? dotenv.env['SUPABASE_ANON_KEY'] : null) ??
       'YOUR_SUPABASE_ANON_KEY';
 
+  /// Returns true when offline mock mode is explicitly enabled via
+  /// `PUKHUK_MOCK_MODE=true` in `.env` or `--dart-define=PUKHUK_MOCK_MODE=true`.
+  static bool resolveMockMode({
+    Map<String, String>? env,
+    String? dartDefineValue,
+  }) {
+    final envVal = env?['PUKHUK_MOCK_MODE'];
+    if (envVal != null && envVal.trim().isNotEmpty) {
+      return parseAnonymousAuthValue(envVal) ?? false;
+    }
+    if (dartDefineValue != null && dartDefineValue.trim().isNotEmpty) {
+      return parseAnonymousAuthValue(dartDefineValue) ?? false;
+    }
+    return false;
+  }
+
+  static bool get isMockMode {
+    const dartDefine = String.fromEnvironment('PUKHUK_MOCK_MODE');
+    return resolveMockMode(
+      env: dotenv.isInitialized ? dotenv.env : null,
+      dartDefineValue: dartDefine,
+    );
+  }
+
+  /// Optional Hub bounty attestation endpoint override.
+  static String? get hubBountyAttestUrl {
+    const dartDefine = String.fromEnvironment('HUB_BOUNTY_ATTEST_URL');
+    final envVal = dotenv.isInitialized ? dotenv.env['HUB_BOUNTY_ATTEST_URL'] : null;
+    if (envVal != null && envVal.trim().isNotEmpty) return envVal.trim();
+    if (dartDefine.trim().isNotEmpty) return dartDefine.trim();
+    return null;
+  }
+
   /// Parses an explicit boolean deployment override string (`true`/`1`/`yes`, `false`/`0`/`no`).
   static bool? parseAnonymousAuthValue(String? raw) {
     if (raw == null) return null;

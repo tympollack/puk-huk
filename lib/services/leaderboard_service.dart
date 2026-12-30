@@ -44,6 +44,27 @@ class LeaderboardService {
     return entries;
   }
 
+  /// Top-N players sorted by highest recorded puck speed.
+  Future<List<LeaderboardEntry>> getTopSpeed({int limit = 50}) async {
+    final rows = await _supabase
+        .schema('pukhuk')
+        .from('players')
+        .select()
+        .gt('highest_puck_speed', 0)
+        .order('highest_puck_speed', ascending: false)
+        .limit(limit);
+
+    final entries = (rows as List)
+        .cast<Map<String, dynamic>>()
+        .map(LeaderboardEntry.fromSupabase)
+        .toList();
+
+    for (var i = 0; i < entries.length; i++) {
+      entries[i] = entries[i].copyWith(rank: i + 1);
+    }
+    return entries;
+  }
+
   /// "Local" leaderboard — players within ±[range] ELO of the current player.
   Stream<List<LeaderboardEntry>> watchNearbyRank(
     int myElo, {
@@ -126,4 +147,9 @@ class LeaderboardService {
 @Riverpod(keepAlive: true)
 Future<List<LeaderboardEntry>> globalLeaderboard(Ref ref) async {
   return ref.read(leaderboardServiceProvider).getGlobalTop();
+}
+
+@riverpod
+Future<List<LeaderboardEntry>> globalSpeedLeaderboard(Ref ref) async {
+  return ref.read(leaderboardServiceProvider).getTopSpeed();
 }
