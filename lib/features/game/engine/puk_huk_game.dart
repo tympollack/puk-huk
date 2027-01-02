@@ -64,6 +64,8 @@ class PukHukGame extends Forge2DGame with PanDetector {
   PuckComponent? get activePuck => _activePuck;
   PuckComponent? _inFlightPuck;
   PuckComponent? get inFlightPuck => _inFlightPuck;
+  PuckComponent? _replayingPuck;
+  PuckComponent? get replayingPuck => _replayingPuck;
   Vector2? _dragStart;
   Vector2? _aimStart;
   bool _isAiming = false;
@@ -159,6 +161,7 @@ class PukHukGame extends Forge2DGame with PanDetector {
     _boardBoundary = null;
     _activePuck = null;
     _inFlightPuck = null;
+    _replayingPuck = null;
     _aimIndicator = null;
     _particleEmitter?.clear();
     _particleEmitter = null;
@@ -235,6 +238,76 @@ class PukHukGame extends Forge2DGame with PanDetector {
     }
   }
 
+  /// Launches a lightweight local trajectory replay of an opponent shot using
+  /// the transmitted impulse vector and spin ("Movie" phase). Always invokes
+  /// [onReplayComplete] once the puck settles (or after a safety timeout) so
+  /// the caller can snap every puck to exact authoritative `(x, y)` coordinates
+  /// ("Photograph" phase).
+  void replayOpponentShot({
+    required String puckId,
+    required String ownerId,
+    required Color color,
+    required Vector2 impulse,
+    required double spinImpulse,
+    required VoidCallback onReplayComplete,
+  }) {
+    if (_isDisposed) {
+      onReplayComplete();
+      return;
+    }
+
+    if (_replayingPuck != null) {
+      if (_replayingPuck!.isMounted) _replayingPuck!.removeFromParent();
+      _replayingPuck = null;
+    }
+
+    final puck = PuckComponent(
+      puckId: puckId,
+      ownerId: ownerId,
+      color: color,
+      radius: puckRadius,
+      friction: puckFriction,
+      restitution: puckRestitution,
+      linearDampingValue: linearDamping,
+      position: Vector2(boardWidth / 2, boardLength - 0.25),
+      status: 'replay',
+      assetRegistry: _assetRegistry,
+    );
+    _replayingPuck = puck;
+    world.add(puck);
+
+    var completed = false;
+    void finish() {
+      if (completed) return;
+      completed = true;
+      if (_replayingPuck == puck) {
+        _replayingPuck = null;
+      }
+      if (puck.isMounted) {
+        puck.removeFromParent();
+      }
+      onReplayComplete();
+    }
+
+    // Apply impulse on next tick after Box2D body creation on mount.
+    Future.microtask(() {
+      if (_isDisposed || !puck.isMounted) {
+        finish();
+        return;
+      }
+      final clampedImpulse = impulse.length > maxLaunchImpulse
+          ? (impulse.normalized() * maxLaunchImpulse)
+          : impulse;
+      puck.recordLaunch(impulse: clampedImpulse, spinImpulse: spinImpulse);
+      puck.body.applyLinearImpulse(clampedImpulse);
+      puck.body.applyAngularImpulse(spinImpulse);
+      puck.startTracking(onSettled: finish);
+    });
+
+    // Safety cap ensures authoritative coordinate snap always completes.
+    Future.delayed(const Duration(milliseconds: 2200), finish);
+  }
+
   /// Cancels any active aiming/drag state and removes the active puck from the game.
   void cancelActivePuck() {
     if (_aimIndicator != null) {
@@ -271,9 +344,10 @@ class PukHukGame extends Forge2DGame with PanDetector {
       if (impulse.length > 0.005) {
         launched = true;
         _inFlightPuck = puck;
-        puck.body.applyLinearImpulse(impulse);
         // Apply angular impulse for authentic spin physics corresponding to lateral release
         final spinImpulse = (impulse.x * 0.004);
+        puck.recordLaunch(impulse: impulse, spinImpulse: spinImpulse);
+        puck.body.applyLinearImpulse(impulse);
         puck.body.applyAngularImpulse(spinImpulse);
         onPuckLaunched?.call();
         puck.startTracking(onSettled: () {

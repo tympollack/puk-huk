@@ -52,7 +52,7 @@ class RealtimeSyncService {
             .eq('id', sessionId)
             .limit(1);
         if ((rows as List).isNotEmpty && !controller.isClosed) {
-          final stateMap = (rows.first as Map<String, dynamic>)['state'] as Map<String, dynamic>;
+          final stateMap = rows.first['state'] as Map<String, dynamic>;
           controller.add(GameSessionState.fromJson(stateMap));
         }
       } catch (e) {

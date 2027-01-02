@@ -8,8 +8,6 @@ import '../../../data/models/player_model.dart';
 const String pukhukBotId = '00000000-0000-0000-0000-000000000000';
 
 class BotEngine {
-  final Random _rng = Random();
-
   BotEngine();
 
   /// Calculates the bot's throw impulse based on the current state and player skill

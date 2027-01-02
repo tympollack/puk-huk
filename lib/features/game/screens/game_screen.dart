@@ -164,8 +164,32 @@ class _GameScreenState extends ConsumerState<GameScreen> {
           _botEngine = BotEngine();
         }
 
-        // 2. Sync physics engine with the authoritative state
-        _syncBoardState(state.boardState);
+        // 2. Sync physics engine with the authoritative state (replay fresh
+        // opponent shot "Movie" before instant coordinate snap "Photograph").
+        final shouldReplay = RealtimeSyncService.shouldReplayOpponentAction(
+          previous: prev?.value,
+          next: state,
+          localPlayerId: player.uid,
+        );
+        final lastAction = state.lastAction;
+        if (shouldReplay &&
+            lastAction != null &&
+            lastAction.playerId != pukhukBotId &&
+            state.boardState.isNotEmpty) {
+          final replayTarget = state.boardState;
+          _game.replayOpponentShot(
+            puckId: 'replay_${lastAction.timestamp.microsecondsSinceEpoch}',
+            ownerId: lastAction.playerId,
+            color: PukHukTheme.secondary,
+            impulse: Vector2(lastAction.vectorX, lastAction.vectorY),
+            spinImpulse: lastAction.rotation,
+            onReplayComplete: () {
+              if (mounted) _syncBoardState(replayTarget);
+            },
+          );
+        } else {
+          _syncBoardState(state.boardState);
+        }
 
         // 3. Spawn puck if it is now a local turn (player or bot)
         final isMyTurn = state.currentTurnPlayerId == player.uid;
@@ -256,7 +280,10 @@ class _GameScreenState extends ConsumerState<GameScreen> {
               // 4. Release and Shoot
               aimIndicator.removeFromParent();
               botPuck.setAimImpulse(Vector2.zero());
+              final botSpin = impulse.x * 0.004;
+              botPuck.recordLaunch(impulse: impulse, spinImpulse: botSpin);
               botPuck.body.applyLinearImpulse(impulse);
+              botPuck.body.applyAngularImpulse(botSpin);
               botPuck.startTracking(onSettled: () {
                 _handlePuckSettled(botPuck);
               });
@@ -386,10 +413,11 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     final currentPucks = _game.world.children.whereType<PuckComponent>().toList();
     
     // Remove pucks that no longer exist in the authoritative state
-    // Protect active puck, in-flight pucks, and bot puck currently in motion/aiming
+    // Protect active puck, in-flight pucks, replaying pucks, and bot puck currently in motion/aiming
     for (final puck in currentPucks) {
       if (puck == _game.activePuck ||
           puck == _game.inFlightPuck ||
+          puck == _game.replayingPuck ||
           puck.isTracking ||
           puck == _botPuck) {
         continue;
@@ -713,10 +741,10 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       status: status,
       lastAction: ActionModel(
         playerId: currentState.currentTurnPlayerId,
-        vectorX: puck.body.linearVelocity.x,
-        vectorY: puck.body.linearVelocity.y,
-        rotation: puck.body.angularVelocity,
-        force: puck.peakSpeed,
+        vectorX: puck.launchVector.x,
+        vectorY: puck.launchVector.y,
+        rotation: puck.launchSpin,
+        force: puck.launchForce > 0 ? puck.launchForce : puck.peakSpeed,
         timestamp: DateTime.now(),
       ),
     );

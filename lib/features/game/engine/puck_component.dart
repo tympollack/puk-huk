@@ -59,6 +59,9 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
   // ── Tracking state ──────────────────────────────────────────────────────
   double peakSpeed = 0.0;       // m/s — highest velocity reached this throw
   double totalDistance = 0.0;   // m — cumulative path length this throw
+  Vector2 launchVector = Vector2.zero(); // impulse vector captured at release
+  double launchSpin = 0.0;               // angular impulse captured at release
+  double launchForce = 0.0;              // impulse magnitude captured at release
   Vector2 _lastPosition = Vector2.zero();
   bool _isTracking = false;
   VoidCallback? _onSettledCallback;
@@ -79,7 +82,7 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
       friction: friction,
       restitution: restitution,
       density: 2.7, // aluminum-ish puck density
-      isSensor: status == 'knocked_off',
+      isSensor: status == 'knocked_off' || status == 'replay',
     );
 
     final bodyDef = BodyDef(
@@ -115,6 +118,17 @@ class PuckComponent extends BodyComponent with ContactCallbacks {
 
   void setAimImpulse(Vector2 impulse) {
     _aimImpulse = impulse;
+  }
+
+  /// Captures the exact release impulse vector and spin for deterministic
+  /// opponent trajectory replay (before friction brings the puck to rest).
+  void recordLaunch({
+    required Vector2 impulse,
+    required double spinImpulse,
+  }) {
+    launchVector = impulse.clone();
+    launchSpin = spinImpulse;
+    launchForce = impulse.length;
   }
 
   bool get isTracking => _isTracking;
