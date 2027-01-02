@@ -128,7 +128,7 @@ class LeaderboardService {
         .limit(1);
 
     if ((playerRows as List).isEmpty) return null;
-    final myElo = (playerRows.first as Map<String, dynamic>)['elo'] as int;
+    final myElo = playerRows.first['elo'] as int;
 
     // Count players strictly above this ELO
     final higherRows = await _supabase

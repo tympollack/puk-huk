@@ -83,7 +83,7 @@ class PlayerRepository {
     }
     
     if ((rows as List).isEmpty) return null;
-    return PlayerModel.fromSupabase(rows.first as Map<String, dynamic>);
+    return PlayerModel.fromSupabase(rows.first);
   }
 
   // ── Update arbitrary fields on the game profile ──────────────────────────

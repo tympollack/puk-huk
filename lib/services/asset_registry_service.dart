@@ -246,7 +246,7 @@ class AssetRegistryService {
 
     if (_catalogLoaderOverride != null) {
       try {
-        final overridden = await _catalogLoaderOverride!();
+        final overridden = await _catalogLoaderOverride();
         if (overridden.isNotEmpty) {
           loadCatalog(overridden, scope: appScope);
           return overridden;
@@ -400,7 +400,7 @@ class AssetRegistryService {
   }) async {
     try {
       if (byteLoader == null && _imageLoaderOverride != null) {
-        return await _imageLoaderOverride!(url).timeout(
+        return await _imageLoaderOverride(url).timeout(
           timeout,
           onTimeout: () => null,
         );
