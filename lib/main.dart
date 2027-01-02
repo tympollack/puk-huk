@@ -1,9 +1,13 @@
+import 'dart:async';
+
+import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'core/auth/pukhuk_auth_handler.dart';
 import 'core/router/app_router.dart';
 import 'core/services/sso_auth_helper.dart';
 import 'core/supabase_config.dart';
@@ -41,7 +45,7 @@ Future<void> main() async {
     runApp(
       ProviderScope(
         overrides: buildOfflineMockOverrides(),
-        child: const PukHukApp(),
+        child: const PukHukApp(enableDeepLinks: false),
       ),
     );
     return;
@@ -71,11 +75,68 @@ Future<void> main() async {
   runApp(const ProviderScope(child: PukHukApp()));
 }
 
-class PukHukApp extends ConsumerWidget {
-  const PukHukApp({super.key});
+class PukHukApp extends ConsumerStatefulWidget {
+  final bool enableDeepLinks;
+
+  const PukHukApp({super.key, this.enableDeepLinks = true});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<PukHukApp> createState() => _PukHukAppState();
+}
+
+class _PukHukAppState extends ConsumerState<PukHukApp> {
+  static const PukHukAuthHandler _authHandler = PukHukAuthHandler();
+  StreamSubscription<Uri>? _deepLinkSub;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.enableDeepLinks) {
+      _initDeepLinks();
+    }
+  }
+
+  void _initDeepLinks() {
+    try {
+      final appLinks = AppLinks();
+
+      unawaited(
+        appLinks.getInitialLink().then((uri) {
+          if (uri != null && PukHukAuthHandler.extractPkceCode(uri) != null) {
+            return _authHandler.handleDeepLink(uri);
+          }
+          return false;
+        }).catchError((Object e) {
+          debugPrint('[Main] Initial deep-link check skipped: $e');
+          return false;
+        }),
+      );
+
+      _deepLinkSub = appLinks.uriLinkStream.listen(
+        (uri) {
+          // Only handle custom-scheme pukhuk://auth?code=... callbacks here;
+          // web https:// callbacks continue through SsoAuthHelper CSRF checks.
+          if (PukHukAuthHandler.extractPkceCode(uri) != null) {
+            unawaited(_authHandler.handleDeepLink(uri));
+          }
+        },
+        onError: (Object e) {
+          debugPrint('[Main] Deep-link stream error: $e');
+        },
+      );
+    } catch (e) {
+      debugPrint('[Main] Deep-link listener unavailable: $e');
+    }
+  }
+
+  @override
+  void dispose() {
+    _deepLinkSub?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(appRouterProvider);
 
     return MaterialApp.router(
