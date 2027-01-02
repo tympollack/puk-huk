@@ -99,17 +99,19 @@ class _HudOverlay extends ConsumerWidget {
           bottom: 0,
           left: 0,
           right: 0,
-          child: _TelemetryDashboard(
-            sessionId: sessionId,
-            localPlayerId: localPlayerId,
-            isMyTurn: isMyTurn,
-            scoreBanner: _ScoreBanner(
+          child: IgnorePointer(
+            child: _TelemetryDashboard(
+              sessionId: sessionId,
               localPlayerId: localPlayerId,
-              oppId: _oppId,
-              myScore: myScore,
-              oppScore: oppScore,
-              round: session.turnNumber,
-              totalRounds: 10,
+              isMyTurn: isMyTurn,
+              scoreBanner: _ScoreBanner(
+                localPlayerId: localPlayerId,
+                oppId: _oppId,
+                myScore: myScore,
+                oppScore: oppScore,
+                round: session.turnNumber,
+                totalRounds: 10,
+              ),
             ),
           ),
         ),
@@ -400,7 +402,13 @@ class _SpaceUiTelemetryStrip extends StatelessWidget {
           ),
           const SizedBox(width: 8),
 
-          // 3. Remaining Shots Gauge
+          // 3. Spin Telemetry Gauge
+          Expanded(
+            child: _SpaceUiSpinGauge(spin: telemetry.spin),
+          ),
+          const SizedBox(width: 8),
+
+          // 4. Remaining Shots Gauge
           Expanded(
             child: _SpaceUiShotsGauge(remainingShots: myShotsRemaining),
           ),
@@ -425,7 +433,7 @@ class _SpaceUiSpeedGauge extends StatelessWidget {
     final activeSegments = (progress * 8).round();
 
     return _SpaceUiGaugeBox(
-      label: 'LAUNCH SPEED',
+      label: 'PUK VELOCITY',
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -502,7 +510,7 @@ class _SpaceUiAngleGauge extends StatelessWidget {
     final normalized = (angle / 45.0).clamp(-1.0, 1.0);
 
     return _SpaceUiGaugeBox(
-      label: 'TRAJECTORY',
+      label: 'ANGLE',
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -575,6 +583,60 @@ class _VectorMeterPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _VectorMeterPainter oldDelegate) =>
       oldDelegate.normalized != normalized;
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Kenney Space UI Spin Gauge
+// ─────────────────────────────────────────────────────────────────────────────
+class _SpaceUiSpinGauge extends StatelessWidget {
+  final double spin;
+
+  const _SpaceUiSpinGauge({required this.spin});
+
+  @override
+  Widget build(BuildContext context) {
+    final normalized = (spin / 3.0).clamp(-1.0, 1.0);
+    return _SpaceUiGaugeBox(
+      label: 'SPIN',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                '${spin >= 0 ? '+' : ''}${spin.toStringAsFixed(1)}',
+                style: GoogleFonts.orbitron(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(width: 3),
+              Text(
+                'RPS',
+                style: GoogleFonts.orbitron(
+                  fontSize: 8,
+                  fontWeight: FontWeight.w600,
+                  color: const Color(0xFF00E5FF),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          SizedBox(
+            height: 7,
+            width: 55,
+            child: CustomPaint(
+              painter: _VectorMeterPainter(normalized: normalized),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

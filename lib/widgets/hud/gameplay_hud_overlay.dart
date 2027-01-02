@@ -30,51 +30,58 @@ class GameplayHudOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     final compact = MediaQuery.sizeOf(context).width < 460;
 
-    return IgnorePointer(
-      ignoring: trailingAction == null,
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 16, vertical: 6),
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 6,
-          runSpacing: 4,
-          children: [
-            _TelemetryPill(
-              label: 'TURN PTS',
-              value: leadingZone == 4
-                  ? '+$activeTurnPoints (HANGER)'
-                  : (leadingZone > 0
-                      ? '+$activeTurnPoints (Z$leadingZone)'
-                      : '$activeTurnPoints'),
-              color: leadingZone >= 3
-                  ? PukHukTheme.eloGold
-                  : PukHukTheme.primary,
+    return Padding(
+      padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 16, vertical: 6),
+      child: Wrap(
+        alignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 6,
+        runSpacing: 4,
+        children: [
+          IgnorePointer(
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                _TelemetryPill(
+                  label: 'TURN PTS',
+                  value: leadingZone == 4
+                      ? '+$activeTurnPoints (HANGER)'
+                      : (leadingZone > 0
+                          ? '+$activeTurnPoints (Z$leadingZone)'
+                          : '$activeTurnPoints'),
+                  color: leadingZone >= 3
+                      ? PukHukTheme.eloGold
+                      : PukHukTheme.primary,
+                ),
+                _PuckPipPill(remaining: pucksRemaining.clamp(0, 8)),
+                _TelemetryPill(
+                  label: 'HI SPD',
+                  value: ShotTelemetry.formatSpeed(telemetry.highestSpeed),
+                  color: PukHukTheme.speedHigh,
+                ),
+                _TelemetryPill(
+                  label: 'LO SPD',
+                  value: ShotTelemetry.formatSpeed(telemetry.lowestSpeed),
+                  color: PukHukTheme.speedLow,
+                ),
+                _TelemetryPill(
+                  label: 'HI DST',
+                  value: ShotTelemetry.formatDistance(telemetry.highestDistance),
+                  color: PukHukTheme.primary,
+                ),
+                _TelemetryPill(
+                  label: 'LO DST',
+                  value: ShotTelemetry.formatDistance(telemetry.lowestDistance),
+                  color: PukHukTheme.secondary,
+                ),
+              ],
             ),
-            _PuckPipPill(remaining: pucksRemaining.clamp(0, 8)),
-            _TelemetryPill(
-              label: 'HI SPD',
-              value: ShotTelemetry.formatSpeed(telemetry.highestSpeed),
-              color: PukHukTheme.speedHigh,
-            ),
-            _TelemetryPill(
-              label: 'LO SPD',
-              value: ShotTelemetry.formatSpeed(telemetry.lowestSpeed),
-              color: PukHukTheme.speedLow,
-            ),
-            _TelemetryPill(
-              label: 'HI DST',
-              value: ShotTelemetry.formatDistance(telemetry.highestDistance),
-              color: PukHukTheme.primary,
-            ),
-            _TelemetryPill(
-              label: 'LO DST',
-              value: ShotTelemetry.formatDistance(telemetry.lowestDistance),
-              color: PukHukTheme.secondary,
-            ),
-            if (trailingAction != null) trailingAction!,
-          ],
-        ),
+          ),
+          ?trailingAction,
+        ],
       ),
     );
   }
